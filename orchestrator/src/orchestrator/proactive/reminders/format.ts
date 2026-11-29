@@ -1,4 +1,5 @@
 import { eventMode, type AgendaEvent } from '../../agendaSecretary';
+import { feedOf } from './feeds';
 
 // Gabarits du point du matin : purs, sans LLM. Réutilisés par les rappels.
 
@@ -8,7 +9,6 @@ export interface Rendered {
 }
 
 const MAX_LISTED = 6;
-const EXCLUDED_CALENDAR_RE = /f[ée]ri|num[ée]ros de semaine/i;
 
 const UNITS = [
     'zéro',
@@ -90,9 +90,8 @@ function coversDay(e: AgendaEvent, date: string): boolean {
 }
 
 export function morningBrief(date: string, events: AgendaEvent[]): Rendered {
-    const kept = events.filter(
-        (e) => !(e.calendar && EXCLUDED_CALENDAR_RE.test(e.calendar)),
-    );
+    // Rôle de la source (vue unifiée) d'abord, nom de l'agenda sinon : feedOf.
+    const kept = events.filter((e) => feedOf(e) !== 'excluded');
     const timed = kept
         .filter((e) => !e.allDay && e.start && e.date === date)
         .sort((a, b) => (a.start as string).localeCompare(b.start as string));

@@ -102,6 +102,25 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                 result = await calendar.listTaggedEvents(
                     a.startDate as string,
                     a.endDate as string,
+                    {
+                        tag: a.tag as 'yuiRule' | 'yuiUnified' | undefined,
+                        calendarId: a.calendarId as string | undefined,
+                    },
+                );
+                break;
+
+            case 'list_calendar_events':
+                result = await calendar.listCalendarEvents(
+                    a.calendarId as string,
+                    a.startDate as string,
+                    a.endDate as string,
+                );
+                break;
+
+            case 'create_calendar':
+                result = await calendar.createCalendar(
+                    a.name as string,
+                    (a.timeZone as string | undefined) ?? undefined,
                 );
                 break;
 

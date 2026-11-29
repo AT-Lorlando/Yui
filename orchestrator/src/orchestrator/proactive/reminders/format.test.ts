@@ -196,4 +196,34 @@ assert.strictEqual(hourSpoken('12:41'), 'midi quarante et une');
     assert.ok(r.spoken.endsWith(' Et un autre.'));
 }
 
+// Vue unifiée : le rôle de la source fait foi (comme feedOf), le nom de
+// l'agenda ne compte plus ; sans rôle, repli sur le nom.
+{
+    const r = morningBrief(DAY, [
+        // Rôle « ignore » sous un nom anodin : exclu.
+        ev({
+            title: 'Kermesse',
+            start: '09:00',
+            calendar: 'École',
+            role: 'ignore',
+        }),
+        // Agenda nommé « Jours fériés » mais rôle perso choisi : gardé.
+        ev({
+            title: 'Pont',
+            start: '11:00',
+            calendar: 'Jours fériés en France',
+            role: 'perso',
+        }),
+        // Sans rôle (chemin historique) : exclu par le nom.
+        ev({
+            title: 'Semaine 48',
+            start: '08:00',
+            calendar: 'Numéros de semaine',
+        }),
+    ]);
+    assert.ok(!r.notif.includes('Kermesse'), r.notif);
+    assert.ok(r.notif.includes('Pont'), r.notif);
+    assert.ok(!r.notif.includes('Semaine 48'), r.notif);
+}
+
 console.log('reminders/format OK');

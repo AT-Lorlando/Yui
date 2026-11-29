@@ -9,7 +9,11 @@ import {
     fetchAgendaEventsCached,
     FETCH_MAX_RESULTS,
     HORIZON_DAYS,
+    isUncappedRead,
+    readGeneration,
 } from '../../agendaSecretary';
+import { getCalendarSources } from '../../calendarSources/registry';
+import { addDays } from '../../schedule/dayPlan';
 import type { AgendaEvent } from '../../agendaSecretary';
 import { fromCandidate, SUBJECT_MAX } from '../events';
 import type { Event, Fact } from '../events';
@@ -25,6 +29,8 @@ export interface AgendaSnapshotEntry {
     seenTitleCount: number;
     /** Posé par une règle Yui (`yuiRule`) : jamais annoncé. */
     rule?: true;
+    /** Vue unifiée : clés des occurrences fusionnées (`AgendaEvent.memberKeys`). */
+    members?: string[];
 }
 
 export type AgendaSnapshot = Record<string, AgendaSnapshotEntry>;
@@ -134,6 +140,7 @@ function toSnapshot(events: AgendaEvent[]): AgendaSnapshot {
             seenTitleCount: counts.get(titleKey(ev.title)) ?? 1,
         };
         if (ev.ruleId) out[ev.id].rule = true;
+        if (ev.memberKeys?.length) out[ev.id].members = [...ev.memberKeys];
     }
     return out;
 }
@@ -193,15 +200,23 @@ function changeEvent(
  *   (`prevAtCap`), sa coupure est arbitraire : un id inconnu n'est « nouveau »
  *   que s'il commence avant le dernier jour connu, et aucune disparition
  *   n'est conclue (l'id peut simplement être retombé derrière le plafond).
+ *   Une lecture de la vue unifiée (`uncapped`) n'a pas de plafond : jamais
+ *   « au plafond », quel que soit le nombre d'événements.
+ * - Vue unifiée : l'id d'un événement fusionné suit le gagnant de la fusion
+ *   (une copie Google qui arrive, un dégroupement, un membre qui tombe le
+ *   changent). Un id qui partage une clé de membre avec un événement de
+ *   l'autre lecture est le MÊME événement : jamais « nouveau » ni « annulé »,
+ *   seulement « déplacé » si son créneau a changé.
  */
 export function diffAgenda(
     prev: AgendaSnapshot,
     next: AgendaEvent[],
     now: number,
     prevAtCap = false,
+    opts: { uncapped?: boolean } = {},
 ): { events: Event[]; snapshot: AgendaSnapshot; atCap: boolean } {
     const snapshot = toSnapshot(next);
-    const atCap = next.length >= FETCH_MAX_RESULTS;
+    const atCap = !opts.uncapped && next.length >= FETCH_MAX_RESULTS;
     const prevIds = Object.keys(prev);
     if (prevIds.length === 0) return { events: [], snapshot, atCap };
     if (next.length === 0) {
@@ -229,13 +244,32 @@ export function diffAgenda(
         );
     }
 
+    // Clé de membre → ids de l'autre lecture (vue unifiée seulement).
+    const prevByMember = new Map<string, string>();
+    const nextMembers = new Set<string>();
+    if (opts.uncapped) {
+        for (const [id, e] of Object.entries(prev))
+            for (const k of e.members ?? [])
+                if (!prevByMember.has(k)) prevByMember.set(k, id);
+        for (const ev of next)
+            for (const k of ev.memberKeys ?? []) nextMembers.add(k);
+    }
+    const continued = (ev: AgendaEvent): AgendaSnapshotEntry | undefined => {
+        for (const k of ev.memberKeys ?? []) {
+            const id = prevByMember.get(k);
+            if (id !== undefined) return prev[id];
+        }
+        return undefined;
+    };
+
     const events: Event[] = [];
     for (const ev of next) {
         // Événement posé par une règle Yui : Yui ne s'annonce pas ses œuvres.
         if (ev.ruleId || prev[ev.id]?.rule) continue;
         if (!isFar(ev)) continue;
         const entry = snapshot[ev.id]!;
-        const old = prev[ev.id];
+        const old = prev[ev.id] ?? (opts.uncapped ? continued(ev) : undefined);
+        if (old?.rule) continue;
         if (!old) {
             if (startMs(ev) >= newBefore) continue;
             const seen = prevTitleCount.get(titleKey(ev.title)) ?? 0;
@@ -250,6 +284,7 @@ export function diffAgenda(
             if (snapshot[id]) continue;
             const old = prev[id]!;
             if (old.rule || !isFar(old)) continue;
+            if (old.members?.some((k) => nextMembers.has(k))) continue;
             events.push(changeEvent(id, 'cancelled', old, now));
         }
     }
@@ -374,8 +409,21 @@ export const calendarConnector: ConnectorDef = {
             pollMinutes: Number(ctx.settings.pollMinutes ?? 5),
             remindMinutesBefore: Number(ctx.settings.remindMinutesBefore ?? 30),
         };
+        // Vue unifiée prête : les rappels en sortent aussi (un rendez-vous
+        // présent dans deux sources n'est rappelé qu'une fois). Aujourd'hui et
+        // demain : un rappel juste avant minuit vise un début après minuit.
+        const provider = getCalendarSources();
+        let todays:
+            | Array<{ title: string; date: string; start: string | null }>
+            | undefined;
+        if (provider?.ready()) {
+            const today = localYmd(now);
+            todays = provider
+                .agendaEvents(today, addDays(today, 1))
+                .map((e) => ({ title: e.title, date: e.date, start: e.start }));
+        }
         const out: Event[] = (
-            await evaluateCalendar(ctx.callTool, cfg, new Date(now))
+            await evaluateCalendar(ctx.callTool, cfg, new Date(now), todays)
         ).map((c) => ({
             ...fromCandidate(c, now),
             // Un rappel n'a plus de sens une fois l'événement commencé.
@@ -389,14 +437,25 @@ export const calendarConnector: ConnectorDef = {
                 ctx.callTool,
                 new Date(now),
             );
-            const { events, snapshot, atCap } = diffAgenda(
-                ctx.state.get<AgendaSnapshot>('agendaSnapshot', {}),
-                agenda,
-                now,
-                ctx.state.get<boolean>('agendaAtCap', false),
-            );
+            const uncapped = isUncappedRead(agenda);
+            // Bascule vers la vue unifiée (ou retour), ou liste des sources
+            // changée : les ids ne sont plus comparables — nouvelle ligne de
+            // base, en silence, plutôt qu'une vague de « nouveau / annulé ».
+            const gen = readGeneration(agenda);
+            const sameGen =
+                ctx.state.get<string>('agendaGeneration', 'legacy') === gen;
+            const { events, snapshot, atCap } = sameGen
+                ? diffAgenda(
+                      ctx.state.get<AgendaSnapshot>('agendaSnapshot', {}),
+                      agenda,
+                      now,
+                      ctx.state.get<boolean>('agendaAtCap', false),
+                      { uncapped },
+                  )
+                : diffAgenda({}, agenda, now, false, { uncapped });
             ctx.state.set('agendaSnapshot', snapshot);
             ctx.state.set('agendaAtCap', atCap);
+            ctx.state.set('agendaGeneration', gen);
             out.push(...events);
         } catch (err) {
             ctx.log.warn(`agenda : changements non évalués — ${err}`);

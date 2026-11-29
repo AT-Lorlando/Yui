@@ -34,6 +34,17 @@ import {
 } from './orchestrator/calendarRules/sync';
 import { toolsCallTool } from './input/routes/schedule';
 import {
+    CalendarSourcesService,
+    setCalendarSourcesService,
+} from './orchestrator/calendarSources/service';
+import { setCalendarSources } from './orchestrator/calendarSources/registry';
+import { desiredFor } from './orchestrator/calendarSources/unified';
+import {
+    setUnifiedWriter,
+    UnifiedWriter,
+} from './orchestrator/calendarSources/unifiedSync';
+import { addDays, localYmd } from './orchestrator/schedule/dayPlan';
+import {
     loadPresenceConfig,
     savePresenceConfig,
 } from './orchestrator/presenceConfig';
@@ -364,12 +375,41 @@ async function main() {
     calendarRules.start();
     setCalendarRulesSync(calendarRules);
 
+    // Agenda unifié : sources Google (5 min) + ICS (15 min), renommage, fusion
+    const calendarSources = new CalendarSourcesService({
+        callTool: toolsCallTool(toolsHandler),
+    });
+    calendarSources.start();
+    setCalendarSources(calendarSources);
+    setCalendarSourcesService(calendarSources);
+
+    // « Unifié » : recopie de la vue dans Google (prod seulement, unified.enabled)
+    const unifiedWriter = new UnifiedWriter({
+        callTool: toolsCallTool(toolsHandler),
+        config: () => calendarSources.config().unified,
+        desired: () => {
+            const today = localYmd(new Date());
+            return {
+                events: desiredFor(
+                    calendarSources.unifiedEvents(today, addDays(today, 92)),
+                    calendarSources.config().sources,
+                ),
+                frozen: calendarSources.frozenSources(),
+            };
+        },
+    });
+    calendarSources.onChange(() => unifiedWriter.request());
+    unifiedWriter.start();
+    setUnifiedWriter(unifiedWriter);
+
     const shutdown = async (signal: string) => {
         Logger.info(`Received ${signal}, shutting down…`);
         presence.stop();
         presenceRules.stop();
         wakeups.stop();
         calendarRules.stop();
+        calendarSources.stop();
+        unifiedWriter.stop();
         proactive.stop();
         hueRemotes.stop();
         for (const source of sources) {

@@ -31,6 +31,28 @@ assert.strictEqual(
 );
 assert.strictEqual(feedOf(ev({ title: 'a', calendar: 'Calendrier' })), 'main');
 assert.strictEqual(feedOf(ev({ title: 'a' })), 'main');
+// Rôle de la vue unifiée : prioritaire sur le nom d'agenda.
+assert.strictEqual(
+    feedOf(ev({ title: 'a', calendar: 'Perso', role: 'ignore' })),
+    'excluded',
+);
+assert.strictEqual(
+    feedOf(ev({ title: 'a', calendar: 'Perso', role: 'famille' })),
+    'family',
+);
+assert.strictEqual(
+    feedOf(ev({ title: 'a', calendar: 'Famille', role: 'perso' })),
+    'main',
+);
+assert.strictEqual(
+    feedOf(ev({ title: 'a', calendar: 'Jours fériés', role: 'pro' })),
+    'main',
+);
+// Sans rôle (semis, ancien chemin) : repli sur les regex.
+assert.strictEqual(
+    feedOf(ev({ title: 'a', calendar: 'Famille', role: null })),
+    'family',
+);
 
 // ── eventsOn ──
 {

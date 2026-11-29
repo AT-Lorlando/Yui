@@ -195,6 +195,71 @@ function run() {
         ),
         false,
     );
+    // Rôle de la vue unifiée : seuls perso et pro portent un congé.
+    assert.strictEqual(
+        isLeaveEvent(
+            ev({
+                allDay: true,
+                title: 'Congés',
+                calendar: 'Perso',
+                role: 'famille',
+            }),
+            '2026-11-26',
+        ),
+        false,
+    );
+    assert.strictEqual(
+        isLeaveEvent(
+            ev({
+                allDay: true,
+                title: 'Congés',
+                calendar: 'Famille',
+                role: 'pro',
+            }),
+            '2026-11-26',
+        ),
+        true,
+    );
+    assert.strictEqual(
+        isLeaveEvent(
+            ev({
+                allDay: true,
+                title: 'Congés',
+                calendar: 'Perso',
+                role: 'ignore',
+            }),
+            '2026-11-26',
+        ),
+        false,
+    );
+    // Férié fusionné avec un congé perso : congé.
+    assert.strictEqual(
+        isLeaveEvent(
+            ev({
+                allDay: true,
+                title: 'Congés',
+                calendar: 'Jours fériés en France',
+                role: 'perso',
+                sources: ['Jours fériés en France', 'Perso'],
+            }),
+            '2026-11-26',
+        ),
+        true,
+    );
+    // Rôle absent : repli sur le nom d'agenda.
+    assert.strictEqual(
+        isLeaveEvent(
+            ev({
+                allDay: true,
+                title: 'Congés',
+                calendar: 'Famille',
+                role: null,
+            }),
+            '2026-11-26',
+        ),
+        false,
+    );
+
     // mot-clé dans un titre de réunion courte
     assert.strictEqual(
         isLeaveEvent(

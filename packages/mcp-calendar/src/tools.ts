@@ -209,8 +209,58 @@ export const CALENDAR_TOOLS = [
                     type: 'string',
                     description: 'End date (YYYY-MM-DD), inclusive.',
                 },
+                tag: {
+                    type: 'string',
+                    enum: ['yuiRule', 'yuiUnified'],
+                    description:
+                        "Private tag to list (default yuiRule). 'yuiUnified' requires calendarId and returns {id, calendarId, title, date, endDate, allDay, start, durationMin, location, description, yuiUnified, yuiInstance}.",
+                },
+                calendarId: {
+                    type: 'string',
+                    description: 'Only list this calendar.',
+                },
             },
             required: ['startDate', 'endDate'],
+        },
+    },
+    {
+        name: 'list_calendar_events',
+        description:
+            'Every event of ONE calendar between two dates (all pages), with the full plain description and the Yui tags (yui_rule, yui_instance, yui_unified). Fails if the calendar cannot be read.',
+        inputSchema: {
+            type: 'object' as const,
+            'x-audience': ['system'],
+            properties: {
+                calendarId: {
+                    type: 'string',
+                    description: "Calendar ID ('primary' for the primary).",
+                },
+                startDate: {
+                    type: 'string',
+                    description: 'Start date (YYYY-MM-DD).',
+                },
+                endDate: {
+                    type: 'string',
+                    description: 'End date (YYYY-MM-DD), inclusive.',
+                },
+            },
+            required: ['calendarId', 'startDate', 'endDate'],
+        },
+    },
+    {
+        name: 'create_calendar',
+        description: 'Create a secondary Google calendar. Returns {id, name}.',
+        inputSchema: {
+            type: 'object' as const,
+            'x-audience': ['system'],
+            properties: {
+                name: { type: 'string', description: 'Calendar name.' },
+                timeZone: {
+                    type: 'string',
+                    description: 'IANA time zone (default Europe/Paris).',
+                },
+            },
+            required: ['name'],
         },
     },
     {

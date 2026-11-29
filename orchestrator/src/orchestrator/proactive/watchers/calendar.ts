@@ -3,7 +3,7 @@ import type { CalendarWatcherConfig, CandidateEvent } from '../types';
 interface CalEvent {
     title?: string;
     date?: string; // YYYY-MM-DD
-    start?: string; // HH:MM (événements horaires uniquement)
+    start?: string | null; // HH:MM (événements horaires uniquement)
 }
 
 function flattenEvents(raw: unknown): CalEvent[] {
@@ -26,8 +26,11 @@ export async function evaluateCalendar(
     ) => Promise<unknown>,
     cfg: CalendarWatcherConfig,
     now: Date,
+    /** Événements du jour déjà lus (vue unifiée : pas de doublon, titres
+     *  renommés) ; absent → `get_today`. */
+    given?: CalEvent[],
 ): Promise<CandidateEvent[]> {
-    const events = flattenEvents(await deviceHandler('get_today'));
+    const events = given ?? flattenEvents(await deviceHandler('get_today'));
     const out: CandidateEvent[] = [];
     for (const e of events) {
         if (!e.date || !e.start || !/^\d{2}:\d{2}$/.test(e.start)) continue;

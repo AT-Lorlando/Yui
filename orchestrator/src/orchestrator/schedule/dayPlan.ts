@@ -107,7 +107,12 @@ function fold(s: string): string {
 
 /** L'événement est-il un congé qui couvre `date` ? */
 export function isLeaveEvent(ev: AgendaEvent, date: string): boolean {
-    if (ev.calendar && EXCLUDED_CALENDARS.test(ev.calendar)) return false;
+    // Vue unifiée : seuls les rôles perso et pro portent un congé ; sans rôle
+    // (ancien chemin, semis), repli sur le nom d'agenda.
+    if (ev.role) {
+        if (ev.role !== 'perso' && ev.role !== 'pro') return false;
+    } else if (ev.calendar && EXCLUDED_CALENDARS.test(ev.calendar))
+        return false;
     const title = fold(ev.title);
     if (!LEAVE_WORDS.test(title) || NOT_PERSONAL.test(title)) return false;
     if (ev.allDay) return ev.date <= date && date <= (ev.endDate ?? ev.date);

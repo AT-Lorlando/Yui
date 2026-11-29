@@ -1,7 +1,13 @@
 import { google } from 'googleapis';
 import type { Auth, calendar_v3 } from 'googleapis';
 import Logger from './logger';
-import { taggedCalendars, taggedView, type TaggedEvent } from './tagged';
+import {
+    taggedCalendars,
+    taggedView,
+    unifiedTaggedView,
+    type TaggedEvent,
+    type UnifiedTaggedEvent,
+} from './tagged';
 
 const TIMEZONE = 'Europe/Paris';
 
@@ -191,6 +197,10 @@ function parisToUtcIso(dateStr: string, timeStr: string): string {
     return new Date(`${dateStr}T${timeStr}`).toISOString();
 }
 
+/** Description (with marker) of the « Unifié » calendar Yui creates. */
+export const UNIFIED_CALENDAR_DESCRIPTION =
+    'Agenda unifié écrit par Yui, ne pas modifier à la main (yui:unified)';
+
 // ── Internal type ─────────────────────────────────────────────────────────────
 
 interface EventWithCalendar extends calendar_v3.Schema$Event {
@@ -217,6 +227,7 @@ export class CalendarClient {
             primary: c.primary ?? false,
             access_role: c.accessRole,
             description: c.description ?? null,
+            color: c.backgroundColor ?? null,
         }));
         return { calendars: cals };
     }
@@ -275,6 +286,9 @@ export class CalendarClient {
                     const name = calNames.get(calId) ?? calId;
                     const isProfessional = professionalCalIds.has(calId);
                     for (const ev of res.data.items ?? []) {
+                        // Copies written into « Unifié » would double every rendez-vous.
+                        if (ev.extendedProperties?.private?.yuiUnified)
+                            continue;
                         allEvents.push({
                             ...ev,
                             // freeBusyReader hides titles — substitute a meaningful label
@@ -489,44 +503,61 @@ export class CalendarClient {
      * reconcile on the result, a partial listing would cause duplicates or
      * wrong deletions. `scanned` lists the calendars read (ids as reported,
      * 'primary' for the primary): a rule targeting another one must not create.
+     *
+     * With `tag: 'yuiUnified'` only `calendarId` (required) is listed and the
+     * events are `UnifiedTaggedEvent`s.
      */
     async listTaggedEvents(
         startDate: string,
         endDate: string,
+        options: { tag?: 'yuiRule' | 'yuiUnified'; calendarId?: string } = {},
     ): Promise<{
-        events: TaggedEvent[];
+        events: TaggedEvent[] | UnifiedTaggedEvent[];
         primaryId: string | null;
         scanned: string[];
     }> {
         const timeMin = parisToUtcIso(startDate, '00:00:00');
         const timeMax = parisToUtcIso(endDate, '23:59:59');
+        const tag = options.tag ?? 'yuiRule';
 
-        const listRes = await this.cal.calendarList.list({ showHidden: true });
-        const { primaryId, calendars } = taggedCalendars(
-            listRes.data.items ?? [],
-        );
+        if (tag === 'yuiUnified') {
+            if (!options.calendarId)
+                throw new Error('calendarId requis pour le tag yuiUnified');
+            const calId = options.calendarId;
+            const out: UnifiedTaggedEvent[] = [];
+            for (const ev of await this.allEvents(calId, timeMin, timeMax)) {
+                const t = unifiedTaggedView(ev, calId);
+                if (t) out.push(t);
+            }
+            return { events: out, primaryId: null, scanned: [calId] };
+        }
+
+        let primaryId: string | null = null;
+        let calendars: Array<{ fetchId: string; reportId: string }>;
+        if (options.calendarId) {
+            calendars = [
+                { fetchId: options.calendarId, reportId: options.calendarId },
+            ];
+        } else {
+            const listRes = await this.cal.calendarList.list({
+                showHidden: true,
+            });
+            ({ primaryId, calendars } = taggedCalendars(
+                listRes.data.items ?? [],
+            ));
+        }
 
         const perCal = await Promise.all(
             calendars.map(async ({ fetchId: calId, reportId }) => {
                 const out: TaggedEvent[] = [];
-                let pageToken: string | undefined;
-                do {
-                    const res = await this.cal.events.list({
-                        calendarId: calId,
-                        timeMin,
-                        timeMax,
-                        singleEvents: true,
-                        showDeleted: false,
-                        maxResults: 250,
-                        timeZone: TIMEZONE,
-                        pageToken,
-                    });
-                    for (const ev of res.data.items ?? []) {
-                        const t = taggedView(ev, reportId);
-                        if (t) out.push(t);
-                    }
-                    pageToken = res.data.nextPageToken ?? undefined;
-                } while (pageToken);
+                for (const ev of await this.allEvents(
+                    calId,
+                    timeMin,
+                    timeMax,
+                )) {
+                    const t = taggedView(ev, reportId);
+                    if (t) out.push(t);
+                }
                 return out;
             }),
         );
@@ -538,8 +569,113 @@ export class CalendarClient {
         };
     }
 
-    // ── Delete event ───────────────────────────────────────────────────────────
+    /** Every event of one calendar in [timeMin, timeMax], all pages. Throws on failure. */
+    private async allEvents(
+        calendarId: string,
+        timeMin: string,
+        timeMax: string,
+    ): Promise<calendar_v3.Schema$Event[]> {
+        const out: calendar_v3.Schema$Event[] = [];
+        let pageToken: string | undefined;
+        do {
+            const res = await this.cal.events.list({
+                calendarId,
+                timeMin,
+                timeMax,
+                singleEvents: true,
+                showDeleted: false,
+                maxResults: 250,
+                timeZone: TIMEZONE,
+                pageToken,
+            });
+            out.push(...(res.data.items ?? []));
+            pageToken = res.data.nextPageToken ?? undefined;
+        } while (pageToken);
+        return out;
+    }
 
+    /**
+     * Every event of ONE calendar between two dates (all pages), formatted
+     * like get_schedule plus the full plain description and the Yui tags.
+     * Throws on any failure: a source read must freeze, never empty.
+     */
+    async listCalendarEvents(
+        calendarId: string,
+        startDate: string,
+        endDate: string,
+    ): Promise<{ events: object[] }> {
+        const timeMin = parisToUtcIso(startDate, '00:00:00');
+        const timeMax = parisToUtcIso(endDate, '23:59:59');
+        let name = calendarId;
+        let freeBusy = false;
+        try {
+            const listRes = await this.cal.calendarList.list({
+                showHidden: true,
+            });
+            const entry = (listRes.data.items ?? []).find(
+                (c) =>
+                    c.id === calendarId ||
+                    (calendarId === 'primary' && c.primary),
+            );
+            if (entry) {
+                name = entry.summary ?? calendarId;
+                freeBusy = entry.accessRole === 'freeBusyReader';
+            }
+        } catch {
+            // The name is cosmetic; the events listing below decides success.
+        }
+        const raw = await this.allEvents(calendarId, timeMin, timeMax);
+        const events = raw.map((ev) => {
+            const base = formatEvent(
+                {
+                    ...ev,
+                    summary:
+                        ev.summary ??
+                        (freeBusy ? 'Professional meeting' : undefined),
+                },
+                name,
+                calendarId,
+            ) as Record<string, unknown>;
+            if (ev.description) {
+                const plain = ev.description
+                    .replace(/<br\s*\/?>/gi, '\n')
+                    .replace(/<[^>]*>/g, '')
+                    .replace(/&nbsp;/g, ' ')
+                    .replace(/&amp;/g, '&')
+                    .replace(/&lt;/g, '<')
+                    .replace(/&gt;/g, '>')
+                    .trim();
+                if (plain) base.description = plain.slice(0, 2000);
+            }
+            const priv = ev.extendedProperties?.private;
+            if (priv?.yuiInstance) base.yui_instance = priv.yuiInstance;
+            if (priv?.yuiUnified) base.yui_unified = priv.yuiUnified;
+            return base;
+        });
+        return { events };
+    }
+
+    /**
+     * Create a secondary calendar (used for « Unifié »). Its description carries
+     * the `yui:unified` marker: dev and prod share the Google account, and each
+     * instance must recognise the other's « Unifié » (never read as a source).
+     */
+    async createCalendar(
+        name: string,
+        timeZone = TIMEZONE,
+    ): Promise<{ id: string; name: string }> {
+        const res = await this.cal.calendars.insert({
+            requestBody: {
+                summary: name,
+                timeZone,
+                description: UNIFIED_CALENDAR_DESCRIPTION,
+            },
+        });
+        if (!res.data.id) throw new Error('Agenda créé sans identifiant');
+        return { id: res.data.id, name: res.data.summary ?? name };
+    }
+
+    // ── Delete event ───────────────────────────────────────────────────────────
     async deleteEvent(calendarId: string, eventId: string): Promise<object> {
         let title = eventId;
         try {
@@ -601,6 +737,9 @@ export class CalendarClient {
                     });
                     const name = calNames.get(calId) ?? calId;
                     for (const ev of res.data.items ?? []) {
+                        // Copies written into « Unifié » would double every hit.
+                        if (ev.extendedProperties?.private?.yuiUnified)
+                            continue;
                         allEvents.push({ ...ev, _calendarName: name });
                     }
                 } catch (err) {

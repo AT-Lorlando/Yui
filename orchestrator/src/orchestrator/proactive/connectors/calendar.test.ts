@@ -10,6 +10,9 @@ import { ConnectorState } from '../connectorState';
 import type { ConnectorContext } from '../connector';
 import type { AgendaEvent } from '../../agendaSecretary';
 import type { PresenceState } from '../../presence';
+import { setCalendarSources } from '../../calendarSources/registry';
+import type { UnifiedAgendaProvider } from '../../calendarSources/registry';
+import { evaluateCalendar } from '../watchers/calendar';
 
 // Vendredi 25 septembre 2026, 10 h (heure locale).
 const NOW = new Date('2026-09-25T10:00:00').getTime();
@@ -546,11 +549,291 @@ async function testConnector(): Promise<void> {
     );
 }
 
+// ── Vue unifiée : ligne de base silencieuse, lecture sans plafond ─────────────
+
+function fakeProvider(p: { gen: string; events: AgendaEvent[] }) {
+    const asked: Array<[string, string]> = [];
+    const provider: UnifiedAgendaProvider = {
+        ready: () => true,
+        generation: () => p.gen,
+        agendaEvents: (from, to) => {
+            asked.push([from, to]);
+            return p.events.filter((e) => e.date >= from && e.date <= to);
+        },
+        unifiedEvents: () => [],
+        windowEvents: async () => [],
+    };
+    return { provider, asked };
+}
+
+async function testUnifiedSwitch(): Promise<void> {
+    const state = new ConnectorState();
+    // Poll sur l'ancien chemin : instantané « legacy » (ids Google).
+    const legacy: FakeTools = {
+        schedule: [
+            { id: 'g1', title: 'Dentiste', date: '2026-10-05', start: '14:00' },
+            { id: 'g2', title: 'Concert', date: '2026-10-10', start: '20:30' },
+        ],
+        calls: [],
+    };
+    await calendarConnector.events!(ctx(legacy, state, NOW));
+    assert.ok(state.get<AgendaSnapshot>('agendaSnapshot', {}).g1);
+
+    // Bascule : tous les ids changent (ICS), rien n'est annoncé.
+    const p = {
+        gen: 'unified:a',
+        events: [
+            ev({ id: 'ics:o:1', title: 'Dentiste', date: '2026-10-05' }),
+            ev({ id: 'ics:o:2', title: 'Concert', date: '2026-10-10' }),
+        ],
+    };
+    const { provider } = fakeProvider(p);
+    setCalendarSources(provider);
+    try {
+        const t1: FakeTools = { schedule: [], calls: [] };
+        assert.deepStrictEqual(
+            await calendarConnector.events!(ctx(t1, state, NOW)),
+            [],
+            'bascule silencieuse',
+        );
+        assert.ok(!t1.calls.includes('get_schedule'));
+        assert.ok(!t1.calls.includes('get_today'), 'rappels depuis la vue');
+        assert.ok(state.get<AgendaSnapshot>('agendaSnapshot', {})['ics:o:1']);
+        assert.strictEqual(state.get('agendaGeneration', ''), 'unified:a');
+
+        // Poll suivant : un ajout lointain → un « nouveau ».
+        p.events = [
+            ...p.events,
+            ev({ id: 'ics:o:3', title: 'Opéra', date: '2026-10-12' }),
+        ];
+        const e2 = await calendarConnector.events!(
+            ctx({ schedule: [], calls: [] }, state, NOW),
+        );
+        assert.deepStrictEqual(
+            e2.map((e) => e.key.replace(/-[0-9a-f]{8}$/, '')),
+            ['agenda-ics:o:3-new'],
+        );
+
+        // Vue de 150 événements (sans plafond) : une disparition lointaine
+        // reste un « annulé » (une lecture get_schedule de 100 serait au plafond).
+        const many = Array.from({ length: 150 }, (_, i) =>
+            ev({
+                id: `ics:o:m${i}`,
+                title: `Réunion ${i}`,
+                date: `2026-10-${String(1 + (i % 28)).padStart(2, '0')}`,
+            }),
+        );
+        p.events = [...p.events, ...many];
+        await calendarConnector.events!(
+            ctx({ schedule: [], calls: [] }, state, NOW),
+        );
+        assert.strictEqual(state.get('agendaAtCap', true), false);
+        p.events = p.events.filter((e) => e.id !== 'ics:o:m20');
+        const e3 = await calendarConnector.events!(
+            ctx({ schedule: [], calls: [] }, state, NOW),
+        );
+        assert.deepStrictEqual(
+            e3.map((e) => e.key.replace(/-[0-9a-f]{8}$/, '')),
+            ['agenda-ics:o:m20-cancelled'],
+        );
+
+        // Source ajoutée : nouvelle génération → de nouveau silencieux.
+        p.gen = 'unified:b';
+        p.events = [
+            ...p.events,
+            ev({ id: 'ics:n:1', title: 'Gala', date: '2026-10-20' }),
+        ];
+        assert.deepStrictEqual(
+            await calendarConnector.events!(
+                ctx({ schedule: [], calls: [] }, state, NOW),
+            ),
+            [],
+            'changement de sources silencieux',
+        );
+        assert.strictEqual(state.get('agendaGeneration', ''), 'unified:b');
+
+        // Rappel avant événement : depuis la vue (un seul, même fusionné).
+        p.events = [
+            ev({
+                id: 'ics:o:k',
+                title: 'Kinéis',
+                date: '2026-09-25',
+                start: '10:20',
+            }),
+        ];
+        const t5: FakeTools = {
+            schedule: [],
+            today: [{ title: 'Kinéis', date: '2026-09-25', start: '10:20' }],
+            calls: [],
+        };
+        const e5 = await calendarConnector.events!(
+            ctx(t5, new ConnectorState(), NOW),
+        );
+        assert.deepStrictEqual(
+            e5.map((e) => e.key),
+            ['event-2026-09-25-10:20'],
+        );
+        assert.ok(!t5.calls.includes('get_today'));
+    } finally {
+        setCalendarSources(null);
+    }
+
+    // Retour à l'ancien chemin : nouvelle génération « legacy », silencieuse.
+    const back: FakeTools = {
+        schedule: [
+            { id: 'g9', title: 'Autre', date: '2026-10-15', start: '09:00' },
+        ],
+        calls: [],
+    };
+    assert.deepStrictEqual(
+        await calendarConnector.events!(ctx(back, state, NOW)),
+        [],
+    );
+    assert.strictEqual(state.get('agendaGeneration', ''), 'legacy');
+}
+
+async function testEvaluateCalendarGiven(): Promise<void> {
+    let called = 0;
+    const handler = async () => {
+        called++;
+        return { events: [] };
+    };
+    const now = new Date('2026-09-25T10:00:00');
+    const out = await evaluateCalendar(
+        handler,
+        { pollMinutes: 5, remindMinutesBefore: 30 },
+        now,
+        [
+            { title: 'Kiné', date: '2026-09-25', start: '10:15' },
+            { title: 'Plus tard', date: '2026-09-25', start: '12:00' },
+            { title: 'Journée', date: '2026-09-25', start: null },
+        ],
+    );
+    assert.strictEqual(called, 0, 'jamais get_today');
+    assert.deepStrictEqual(
+        out.map((c) => c.subject),
+        ['event-2026-09-25-10:15'],
+    );
+}
+
+// ── Vue unifiée : un id qui change sans que l'événement change ───────────────
+// La copie Google d'un Outlook (déjà lu par l'ICS) arrive et gagne la fusion :
+// l'id passe de la clé ICS à l'id Google. Ni « nouveau » ni « annulé ».
+function testMemberKeysContinuity(): void {
+    const U = { uncapped: true };
+    const icsKey = 'ics:pro:u1';
+    const gKey = 'g:perso:gid-1';
+    const icsOnly = ev({
+        id: icsKey,
+        title: 'Point Airbus',
+        memberKeys: [icsKey],
+    });
+    const prev = diffAgenda({}, [icsOnly], NOW, false, U).snapshot;
+    assert.deepStrictEqual(prev[icsKey].members, [icsKey]);
+
+    const merged = ev({
+        id: 'gid-1',
+        title: 'Point Airbus',
+        memberKeys: [gKey, icsKey],
+    });
+    const r1 = diffAgenda(prev, [merged], NOW, false, U);
+    assert.deepStrictEqual(r1.events, [], 'gagnant changé : silence');
+
+    // Dégroupement : chaque moitié garde une clé de l'ancien groupe.
+    const r2 = diffAgenda(
+        r1.snapshot,
+        [
+            ev({ id: 'gid-1', title: 'Point Airbus', memberKeys: [gKey] }),
+            ev({ id: icsKey, title: 'Point Airbus', memberKeys: [icsKey] }),
+        ],
+        NOW,
+        false,
+        U,
+    );
+    assert.deepStrictEqual(r2.events, [], 'dégroupement : silence');
+
+    // Un membre qui tombe : le reste du groupe continue, silence.
+    const r3 = diffAgenda(
+        r1.snapshot,
+        [ev({ id: icsKey, title: 'Point Airbus', memberKeys: [icsKey] })],
+        NOW,
+        false,
+        U,
+    );
+    assert.deepStrictEqual(r3.events, [], 'membre retiré : silence');
+
+    // Changement d'id ET d'horaire : un « déplacé », jamais nouveau/annulé.
+    const r4 = diffAgenda(
+        prev,
+        [{ ...merged, date: '2026-10-07' }],
+        NOW,
+        false,
+        U,
+    );
+    assert.deepStrictEqual(
+        r4.events.map((e) => e.key.replace(/-[0-9a-f]{8}$/, '')),
+        ['agenda-gid-1-moved'],
+    );
+
+    // Vraie disparition (aucune clé commune) : toujours « annulé ».
+    const r5 = diffAgenda(
+        r1.snapshot,
+        [ev({ id: 'other', title: 'Autre', memberKeys: ['g:perso:x'] })],
+        NOW,
+        false,
+        U,
+    );
+    assert.deepStrictEqual(
+        r5.events.map((e) => e.key.replace(/-[0-9a-f]{8}$/, '')).sort(),
+        ['agenda-gid-1-cancelled', 'agenda-other-new'],
+    );
+}
+
+async function testConnectorMemberKeys(): Promise<void> {
+    const state = new ConnectorState();
+    const p = {
+        gen: 'unified:k',
+        events: [
+            ev({
+                id: 'ics:pro:u1',
+                title: 'Point Airbus',
+                date: '2026-10-05',
+                memberKeys: ['ics:pro:u1'],
+            }),
+        ],
+    };
+    const { provider } = fakeProvider(p);
+    setCalendarSources(provider);
+    try {
+        const poll = () =>
+            calendarConnector.events!(
+                ctx({ schedule: [], calls: [] }, state, NOW),
+            );
+        assert.deepStrictEqual(await poll(), []);
+        // Même génération : la copie Google arrive et gagne.
+        p.events = [
+            ev({
+                id: 'gid-1',
+                title: 'Point Airbus',
+                date: '2026-10-05',
+                memberKeys: ['g:perso:gid-1', 'ics:pro:u1'],
+            }),
+        ];
+        assert.deepStrictEqual(await poll(), [], 'aucune fausse annonce');
+    } finally {
+        setCalendarSources(null);
+    }
+}
+
 async function run(): Promise<void> {
     testDiffAgenda();
+    testMemberKeysContinuity();
+    await testConnectorMemberKeys();
     testEarlyTomorrow();
     testTodayFacts();
     await testConnector();
+    await testUnifiedSwitch();
+    await testEvaluateCalendarGiven();
     console.log('All calendar connector tests passed');
 }
 

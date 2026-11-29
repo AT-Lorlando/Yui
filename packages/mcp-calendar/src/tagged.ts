@@ -78,6 +78,84 @@ export function taggedView(
     return null;
 }
 
+export interface UnifiedTaggedEvent {
+    id: string;
+    calendarId: string;
+    title: string;
+    date: string;
+    /** Last included day of a multi-day all-day event; null otherwise. */
+    endDate: string | null;
+    allDay: boolean;
+    start: string | null;
+    durationMin: number | null;
+    location: string | null;
+    description: string | null;
+    yuiUnified: string;
+    yuiInstance: string | null;
+    /** Member source ids (`yuiSources`, comma-separated); null if absent. */
+    yuiSources: string[] | null;
+}
+
+/** YYYY-MM-DD minus one day (calendar arithmetic, UTC-safe). */
+function dayBefore(ymd: string): string {
+    const d = new Date(`${ymd}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+}
+
+/** Compact view of an event carrying a `yuiUnified` private property; null otherwise. */
+export function unifiedTaggedView(
+    ev: calendar_v3.Schema$Event,
+    calendarId: string,
+): UnifiedTaggedEvent | null {
+    const priv = ev.extendedProperties?.private;
+    const yuiUnified = priv?.yuiUnified;
+    if (!yuiUnified || ev.status === 'cancelled' || !ev.id) return null;
+
+    const base = {
+        id: ev.id,
+        calendarId,
+        title: ev.summary ?? '(Sans titre)',
+        location: ev.location || null,
+        description: ev.description || null,
+        yuiUnified,
+        yuiInstance: priv?.yuiInstance || null,
+        yuiSources: priv?.yuiSources
+            ? priv.yuiSources.split(',').filter(Boolean)
+            : null,
+    };
+
+    if (ev.start?.date) {
+        const date = ev.start.date;
+        const last = ev.end?.date ? dayBefore(ev.end.date) : date;
+        return {
+            ...base,
+            date,
+            endDate: last > date ? last : null,
+            allDay: true,
+            start: null,
+            durationMin: null,
+        };
+    }
+    if (ev.start?.dateTime) {
+        const s = ev.start.dateTime;
+        const e = ev.end?.dateTime;
+        return {
+            ...base,
+            date: parisDate(s),
+            endDate: null,
+            allDay: false,
+            start: parisTime(s),
+            durationMin: e
+                ? Math.round(
+                      (new Date(e).getTime() - new Date(s).getTime()) / 60000,
+                  )
+                : null,
+        };
+    }
+    return null;
+}
+
 export interface CalendarEntry {
     id?: string | null;
     primary?: boolean | null;

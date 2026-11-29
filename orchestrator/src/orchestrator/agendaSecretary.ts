@@ -1,3 +1,6 @@
+import type { SourceRole } from './calendarSources/model';
+import { getCalendarSources } from './calendarSources/registry';
+import { addDays, localYmd } from './schedule/dayPlan';
 import { createHash } from 'crypto';
 import {
     allowedTokens,
@@ -20,6 +23,16 @@ export interface AgendaEvent {
     meetLink?: string | null; // lien de visio (Google Meet…) si l'event en porte un
     calendarId?: string | null; // id Google de l'agenda
     ruleId?: string | null; // règle Yui qui a créé l'event (yui_rule)
+    /** Vue unifiée : noms des sources fusionnées (ordre de la config). */
+    sources?: string[];
+    /** Vue unifiée : rôle de l'événement (le plus actif de ses sources) ;
+     *  absent / null sur l'ancien chemin `get_schedule` (repli par regex). */
+    role?: SourceRole | null;
+    /** Vue unifiée : clés des occurrences fusionnées (identités stables des
+     *  sources). L'id change avec le gagnant de la fusion ; ces clés, non —
+     *  le connecteur d'agenda s'en sert pour ne pas annoncer un faux
+     *  « nouveau / annulé » quand seul l'id a changé. */
+    memberKeys?: string[];
 }
 
 /** Nombre de jours (inclus) entre deux dates YYYY-MM-DD ; >= 1. */
@@ -496,11 +509,40 @@ export function isAgendaReadFailure(events: AgendaEvent[]): boolean {
     return failedReads.has(events);
 }
 
-/** Récupère et normalise les événements aujourd'hui → +60 j via get_schedule. */
+// Lectures de la vue unifiée : jamais plafonnées à FETCH_MAX_RESULTS (un
+// lecteur qui compare deux lectures ne doit pas les croire tronquées).
+// La génération des sources au moment de la lecture voyage avec le tableau
+// (il traverse le cache) : le connecteur compare des lectures comparables.
+const uncappedReads = new WeakMap<AgendaEvent[], string>();
+
+/** Vrai si `events` vient de la vue unifiée (lecture complète, sans plafond). */
+export function isUncappedRead(events: AgendaEvent[]): boolean {
+    return uncappedReads.has(events);
+}
+
+/** Génération des sources de la lecture : celle de la vue unifiée, ou
+ *  `'legacy'` pour une lecture `get_schedule`. */
+export function readGeneration(events: AgendaEvent[]): string {
+    return uncappedReads.get(events) ?? 'legacy';
+}
+
+/**
+ * Événements aujourd'hui → +60 j : la vue unifiée en mémoire quand elle est
+ * prête (sans doublon, titres renommés), sinon `get_schedule` (tout premier
+ * lancement, avant la première lecture des sources).
+ */
 export async function fetchAgendaEvents(
     callTool: CallTool,
     now: Date,
 ): Promise<AgendaEvent[]> {
+    const provider = getCalendarSources();
+    if (provider?.ready()) {
+        const from = localYmd(now);
+        const gen = provider.generation();
+        const out = provider.agendaEvents(from, addDays(from, HORIZON_DAYS));
+        uncappedReads.set(out, gen);
+        return out;
+    }
     const startDate = ymd(now);
     const end = new Date(now.getTime() + HORIZON_DAYS * 86_400_000);
     const endDate = ymd(end);

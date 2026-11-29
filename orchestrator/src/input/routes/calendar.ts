@@ -14,6 +14,10 @@ import {
     updateRule,
 } from '../../orchestrator/calendarRules/store';
 import { getCalendarRulesSync } from '../../orchestrator/calendarRules/sync';
+import type { UnifiedEvent } from '../../orchestrator/calendarSources/merge';
+import type { CalendarSource } from '../../orchestrator/calendarSources/model';
+import { getCalendarSourcesService } from '../../orchestrator/calendarSources/service';
+import { unifiedToAgendaEvent } from '../../orchestrator/calendarSources/view';
 import { addDays, localYmd } from '../../orchestrator/schedule/dayPlan';
 import type { ToolsHandler } from '../InputSource';
 import type { RequireAuth } from './helpers';
@@ -31,6 +35,8 @@ interface AgendaItem {
     endDate: string | null;
     start: string | null;
     end: string | null;
+    /** Durée en minutes (horaire) ; null en journée entière ou inconnue. */
+    durationMin: number | null;
     allDay: boolean;
     calendar: string | null;
     calendarId: string | null;
@@ -38,30 +44,153 @@ interface AgendaItem {
     meetLink: string | null;
     mode: 'visio' | 'onsite' | 'unknown';
     ruleId: string | null;
+    /** Noms des sources (ordre de la config) ; [] hors vue unifiée sans agenda. */
+    sources: string[];
+    sourceIds: string[];
+    role: string | null;
+    /** Couleur de la source gagnante (vue unifiée seulement). */
+    color: string | null;
+    /** Occurrences fusionnées ; [] pour un événement d'une seule source. */
+    members: Array<{
+        key: string;
+        sourceId: string;
+        source: string;
+        title: string;
+        date: string;
+    }>;
+}
+
+const MAX_WINDOW_DAYS = 62;
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+
+function isYmd(s: unknown): s is string {
+    if (typeof s !== 'string' || !YMD.test(s)) return false;
+    const d = new Date(`${s}T12:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/** Nombre de jours de from à to inclus. */
+function spanDays(from: string, to: string): number {
+    return (
+        Math.round(
+            (Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) /
+                86_400_000,
+        ) + 1
+    );
+}
+
+/** Heure de fin HH:MM (jour suivant ramené à l'horloge). */
+function endOf(
+    start: string | null,
+    durationMin: number | null,
+): string | null {
+    if (!start || durationMin === null || durationMin < 0) return null;
+    const [h, m] = start.split(':').map(Number);
+    const t = (((h * 60 + m + durationMin) % 1440) + 1440) % 1440;
+    return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(
+        t % 60,
+    ).padStart(2, '0')}`;
+}
+
+function unifiedItem(u: UnifiedEvent, sources: CalendarSource[]): AgendaItem {
+    const e = unifiedToAgendaEvent(u, sources);
+    const byId = new Map(sources.map((s) => [s.id, s]));
+    return {
+        id: e.id,
+        title: e.title,
+        date: e.date,
+        endDate: e.endDate,
+        start: e.start,
+        end: e.allDay ? null : endOf(e.start, e.durationMin),
+        durationMin: e.allDay ? null : e.durationMin,
+        allDay: e.allDay,
+        calendar: e.calendar ?? null,
+        calendarId: e.calendarId ?? null,
+        location: e.location,
+        meetLink: e.meetLink ?? null,
+        mode: eventMode(e),
+        ruleId: e.ruleId ?? null,
+        sources: e.sources,
+        sourceIds: [...u.sourceIds],
+        role: e.role,
+        color: byId.get(u.winner.sourceId)?.color ?? null,
+        members:
+            u.members.length > 1
+                ? u.members.map((o) => ({
+                      key: o.key,
+                      sourceId: o.sourceId,
+                      source: byId.get(o.sourceId)?.name ?? o.sourceId,
+                      title: o.title,
+                      date: o.date,
+                  }))
+                : [],
+    };
+}
+
+/** Répartit les événements sur les jours couverts, triés (journée entière d'abord). */
+function fillDays(
+    dates: string[],
+    items: AgendaItem[],
+): Array<{ date: string; events: AgendaItem[] }> {
+    const byDate = new Map<string, AgendaItem[]>(dates.map((d) => [d, []]));
+    for (const item of items) {
+        if (item.calendar && WEEK_CAL_RE.test(item.calendar)) continue;
+        const last =
+            item.endDate && item.endDate > item.date ? item.endDate : item.date;
+        for (const d of dates) {
+            if (d < item.date || d > last) continue;
+            const b = byDate.get(d)!;
+            if (!b.some((x) => x.id === item.id)) b.push(item);
+        }
+    }
+    const rank = (i: AgendaItem) => (i.allDay ? '' : i.start ?? '~');
+    return dates.map((date) => ({
+        date,
+        events: byDate
+            .get(date)!
+            .sort((a, b) => rank(a).localeCompare(rank(b))),
+    }));
 }
 
 async function buildAgenda(
     callTool: CallTool | null,
-    today: string,
+    from: string,
     days: number,
 ): Promise<{
     days: Array<{ date: string; events: AgendaItem[] }>;
     calendarOk: boolean;
 }> {
-    const dates = Array.from({ length: days }, (_, i) => addDays(today, i));
-    const byDate = new Map<string, AgendaItem[]>(dates.map((d) => [d, []]));
+    const dates = Array.from({ length: days }, (_, i) => addDays(from, i));
+    const to = dates[dates.length - 1];
+
+    // Vue unifiée en mémoire (sources, renommage, fusion) dès qu'elle est
+    // prête ; seul le passé (semaine en cours commencée lundi dernier) est lu
+    // à la volée. Une lecture retombée sur l'instantané → calendarOk false.
+    const svc = getCalendarSourcesService();
+    if (svc?.ready()) {
+        const { events, partial } = await svc.agendaWindow(from, to);
+        const sources = svc.config().sources;
+        return {
+            days: fillDays(
+                dates,
+                events.map((u) => unifiedItem(u, sources)),
+            ),
+            calendarOk: !partial,
+        };
+    }
+
+    const items: AgendaItem[] = [];
     let calendarOk = true;
     try {
         if (!callTool) throw new Error('agenda indisponible');
         const res = (await callTool('get_schedule', {
-            startDate: today,
-            endDate: addDays(today, days - 1),
+            startDate: from,
+            endDate: to,
             maxResults: 250,
         })) as {
             days?: Array<Record<string, unknown>>;
             events?: unknown[];
         } | null;
-        // Fenêtre vide : get_schedule rend {events: [], start, end} sans `days`.
         const emptyWindow =
             !!res &&
             !Array.isArray(res.days) &&
@@ -75,15 +204,15 @@ async function buildAgenda(
                 : [];
             for (const ev of list) {
                 const e = toAgendaEvent(ev, String(day.date ?? ''));
-                if (!e || (e.calendar && WEEK_CAL_RE.test(e.calendar)))
-                    continue;
-                const item: AgendaItem = {
+                if (!e) continue;
+                items.push({
                     id: e.id,
                     title: e.title,
                     date: e.date,
                     endDate: e.endDate,
                     start: e.start,
                     end: typeof ev.end === 'string' ? ev.end : null,
+                    durationMin: e.allDay ? null : e.durationMin,
                     allDay: e.allDay,
                     calendar: e.calendar ?? null,
                     calendarId: e.calendarId ?? null,
@@ -91,30 +220,19 @@ async function buildAgenda(
                     meetLink: e.meetLink ?? null,
                     mode: eventMode(e),
                     ruleId: e.ruleId ?? null,
-                };
-                const last =
-                    e.endDate && e.endDate > e.date ? e.endDate : e.date;
-                for (const d of dates) {
-                    if (d < e.date || d > last) continue;
-                    const b = byDate.get(d)!;
-                    if (!b.some((x) => x.id === item.id)) b.push(item);
-                }
+                    sources: e.calendar ? [e.calendar] : [],
+                    sourceIds: e.calendarId ? [e.calendarId] : [],
+                    role: null,
+                    color: null,
+                    members: [],
+                });
             }
         }
     } catch {
         calendarOk = false;
-        for (const d of dates) byDate.set(d, []);
+        items.length = 0;
     }
-    const rank = (i: AgendaItem) => (i.allDay ? '' : i.start ?? '~');
-    return {
-        days: dates.map((date) => ({
-            date,
-            events: byDate
-                .get(date)!
-                .sort((a, b) => rank(a).localeCompare(rank(b))),
-        })),
-        calendarOk,
-    };
+    return { days: fillDays(dates, items), calendarOk };
 }
 
 export function calendarRoutes(
@@ -192,14 +310,34 @@ export function calendarRoutes(
     });
 
     r.get('/calendar/agenda', requireAuth, async (req: any, res: any) => {
-        const days = req.query.days === undefined ? 14 : Number(req.query.days);
-        if (!Number.isInteger(days) || days < 1 || days > 31) {
-            return res
-                .status(400)
-                .json({ error: 'days doit être entre 1 et 31' });
+        const q = req.query ?? {};
+        let from = localYmd(new Date());
+        let days: number;
+        if (q.from !== undefined || q.to !== undefined) {
+            if (!isYmd(q.from) || !isYmd(q.to))
+                return res
+                    .status(400)
+                    .json({ error: 'from et to requis (AAAA-MM-JJ)' });
+            if (q.to < q.from)
+                return res
+                    .status(400)
+                    .json({ error: 'to doit être après from' });
+            days = spanDays(q.from, q.to);
+            if (days > MAX_WINDOW_DAYS)
+                return res.status(400).json({
+                    error: `Fenêtre de ${MAX_WINDOW_DAYS} jours au plus`,
+                });
+            from = q.from;
+        } else {
+            days = q.days === undefined ? 14 : Number(q.days);
+            if (!Number.isInteger(days) || days < 1 || days > 31) {
+                return res
+                    .status(400)
+                    .json({ error: 'days doit être entre 1 et 31' });
+            }
         }
         try {
-            res.json(await buildAgenda(callTool, localYmd(new Date()), days));
+            res.json(await buildAgenda(callTool, from, days));
         } catch (e: any) {
             res.status(500).json({ error: e.message });
         }

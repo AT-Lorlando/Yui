@@ -66,6 +66,7 @@ async function run(): Promise<void> {
                         date: today,
                         start: '10:00',
                         end: '10:30',
+                        duration_min: 30,
                         all_day: false,
                         calendar: 'Pro',
                         calendar_id: 'cal-pro',
@@ -101,11 +102,13 @@ async function run(): Promise<void> {
     };
     let fail = false;
     let empty = false;
+    let expectStart = today;
+    let expectEnd = addDays(today, 13);
     const handler = {
         callWithStatus: async (name: string, args: any) => {
             assert.strictEqual(name, 'get_schedule');
-            assert.strictEqual(args.startDate, today);
-            assert.strictEqual(args.endDate, addDays(today, 13));
+            assert.strictEqual(args.startDate, expectStart);
+            assert.strictEqual(args.endDate, expectEnd);
             assert.strictEqual(args.maxResults, 250);
             if (empty)
                 return {
@@ -213,6 +216,15 @@ async function run(): Promise<void> {
         );
         assert.strictEqual(m.mode, 'visio');
         assert.strictEqual(m.end, '10:30');
+        assert.strictEqual(m.durationMin, 30);
+        assert.strictEqual(
+            evs.find((x: any) => x.id === 'l1').durationMin,
+            null,
+        );
+        assert.strictEqual(
+            evs.find((x: any) => x.id === 'a1').durationMin,
+            null,
+        );
         assert.strictEqual(m.calendarId, 'cal-pro');
         const where = (id: string) =>
             ag.days
@@ -232,6 +244,51 @@ async function run(): Promise<void> {
         );
 
         // Fenêtre vide : get_schedule rend {events: [], start, end} sans `days`
+        assert.deepStrictEqual(m.sources, ['Pro']);
+        assert.deepStrictEqual(m.sourceIds, ['cal-pro']);
+        assert.deepStrictEqual(m.members, []);
+        assert.strictEqual(m.role, null);
+        assert.strictEqual(m.color, null);
+
+        // from/to : fenêtre explicite, ≤ 62 jours, to ≥ from
+        expectStart = '2026-11-01';
+        expectEnd = '2026-11-03';
+        const win = await call(
+            'GET',
+            '/calendar/agenda?from=2026-11-01&to=2026-11-03',
+        );
+        assert.strictEqual(win.status, 200);
+        const winBody = (await win.json()) as any;
+        assert.deepStrictEqual(
+            winBody.days.map((d: any) => d.date),
+            ['2026-11-01', '2026-11-02', '2026-11-03'],
+        );
+        expectStart = today;
+        expectEnd = addDays(today, 13);
+        assert.strictEqual(
+            (
+                await call(
+                    'GET',
+                    '/calendar/agenda?from=2026-11-03&to=2026-11-01',
+                )
+            ).status,
+            400,
+        );
+        assert.strictEqual(
+            (
+                await call(
+                    'GET',
+                    '/calendar/agenda?from=2026-11-01&to=2027-01-02',
+                )
+            ).status,
+            400,
+            '63 jours',
+        );
+        assert.strictEqual(
+            (await call('GET', '/calendar/agenda?from=2026-11-01')).status,
+            400,
+        );
+
         empty = true;
         const none = (await (
             await call('GET', '/calendar/agenda')

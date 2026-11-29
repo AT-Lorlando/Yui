@@ -6,10 +6,13 @@ import {
     parseJudgment,
     eventsHash,
     fetchAgendaEvents,
+    isUncappedRead,
     eventMode,
     AgendaSecretary,
     type AgendaEvent,
 } from './agendaSecretary';
+import { setCalendarSources } from './calendarSources/registry';
+import type { UnifiedAgendaProvider } from './calendarSources/registry';
 
 const EVENTS: AgendaEvent[] = [
     {
@@ -681,6 +684,54 @@ async function run(): Promise<void> {
             'note (description) capturée',
         );
         assert.deepStrictEqual(evs[1].attendees, [], 'attendees absents → []');
+    }
+
+    // ── fetchAgendaEvents : vue unifiée prête → plus de get_schedule ──────────
+    {
+        const asked: Array<[string, string]> = [];
+        let isReady = true;
+        const unifiedEv: AgendaEvent = {
+            ...EVENTS[0],
+            id: 'ics:outlook:abc',
+            calendar: 'Outlook pro',
+            calendarId: 'outlook',
+            sources: ['Outlook pro', 'Perso'],
+            role: 'pro',
+        };
+        const provider: UnifiedAgendaProvider = {
+            ready: () => isReady,
+            generation: () => 'unified:x',
+            agendaEvents: (from, to) => {
+                asked.push([from, to]);
+                return [unifiedEv];
+            },
+            unifiedEvents: () => [],
+            windowEvents: async () => [],
+        };
+        const calls: string[] = [];
+        const callTool = async (name: string) => {
+            calls.push(name);
+            return { events: [] };
+        };
+        setCalendarSources(provider);
+        try {
+            const now = new Date(2026, 10, 28, 10, 0);
+            const evs = await fetchAgendaEvents(callTool, now);
+            assert.deepStrictEqual(calls, [], 'jamais get_schedule');
+            assert.deepStrictEqual(evs, [unifiedEv]);
+            assert.deepStrictEqual(asked, [['2026-11-28', '2027-01-27']]);
+            assert.strictEqual(isUncappedRead(evs), true);
+            // Pas prête (aucun cache, première lecture à venir) : ancien chemin.
+            isReady = false;
+            const legacy = await fetchAgendaEvents(callTool, now);
+            assert.deepStrictEqual(calls, ['get_schedule']);
+            assert.strictEqual(isUncappedRead(legacy), false);
+        } finally {
+            setCalendarSources(null);
+        }
+        const after = await fetchAgendaEvents(callTool, new Date());
+        assert.strictEqual(isUncappedRead(after), false);
+        assert.strictEqual(calls.length, 2);
     }
 
     // ── AgendaSecretary : cache + null-sans-cache ───────────────────────────────

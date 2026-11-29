@@ -8,6 +8,12 @@ const EXCLUDED_RE = /f[ée]ri|num[ée]ros de semaine/i;
 const FAMILY_RE = /famille/i;
 
 export function feedOf(e: AgendaEvent): Feed {
+    // Vue unifiée : le rôle de la source fait foi.
+    if (e.role) {
+        if (e.role === 'ignore') return 'excluded';
+        if (e.role === 'famille') return 'family';
+        return 'main';
+    }
     const cal = e.calendar ?? '';
     if (EXCLUDED_RE.test(cal)) return 'excluded';
     if (FAMILY_RE.test(cal)) return 'family';
