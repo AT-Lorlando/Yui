@@ -152,7 +152,7 @@ function fillDays(
     }));
 }
 
-async function buildAgenda(
+export async function buildAgenda(
     callTool: CallTool | null,
     from: string,
     days: number,

@@ -33,6 +33,14 @@ import {
     setCalendarRulesSync,
 } from './orchestrator/calendarRules/sync';
 import { toolsCallTool } from './input/routes/schedule';
+import { buildAgenda } from './input/routes/calendar';
+import { getDayPlans } from './orchestrator/schedule/service';
+import { listParcels } from './orchestrator/deliveries/tracker';
+import {
+    createWidgetSummaryProvider,
+    readTimersFile,
+    setWidgetSummaryProvider,
+} from './orchestrator/widgets/provider';
 import {
     CalendarSourcesService,
     setCalendarSourcesService,
@@ -401,6 +409,38 @@ async function main() {
     calendarSources.onChange(() => unifiedWriter.request());
     unifiedWriter.start();
     setUnifiedWriter(unifiedWriter);
+
+    // Widgets Android : GET /widgets/summary (lecture seule, sections indépendantes)
+    setWidgetSummaryProvider(
+        createWidgetSummaryProvider({
+            callTool: (t, a) => orchestrator.callTool(t, a ?? {}),
+            presenceState: () => presence.getState(),
+            dayPlans: async (from, days) =>
+                (await getDayPlans(toolsCallTool(toolsHandler), from, days))
+                    .plans,
+            agenda: async (from, days) => {
+                const a = await buildAgenda(
+                    toolsCallTool(toolsHandler),
+                    from,
+                    days,
+                );
+                // Agenda illisible et rien d'un instantané → section vide, pas « rien ».
+                return a.calendarOk || a.days.some((d) => d.events.length)
+                    ? a.days
+                    : null;
+            },
+            wakeups: () =>
+                wakeups.next().map((o) => ({
+                    at: o.at,
+                    name: o.wakeup.name,
+                    source: o.source,
+                })),
+            timers: readTimersFile,
+            parcels: () => listParcels(),
+            mailTriage: () => proactive.getTriageSummary(),
+            heldCount: () => proactive.heldList().length,
+        }),
+    );
 
     const shutdown = async (signal: string) => {
         Logger.info(`Received ${signal}, shutting down…`);
