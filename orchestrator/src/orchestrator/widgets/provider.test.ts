@@ -1,5 +1,9 @@
 import assert from 'assert';
-import { createWidgetSummaryProvider, withDeadline } from './provider';
+import {
+    agendaWindowDays,
+    createWidgetSummaryProvider,
+    withDeadline,
+} from './provider';
 
 async function run(): Promise<void> {
     // withDeadline : valeur, erreur → null, retard → null
@@ -30,7 +34,7 @@ async function run(): Promise<void> {
     const provider = createWidgetSummaryProvider(
         {
             now: () => clock,
-            callTool: async (name) => {
+            callTool: async (name, args) => {
                 calls.push(name);
                 switch (name) {
                     case 'list_doors':
@@ -56,6 +60,11 @@ async function run(): Promise<void> {
                             playing: false,
                             volume: 20,
                         };
+                    case 'list_postits':
+                        return [{ id: 'p1', title: 'Pain', ageDays: 1 }];
+                    case 'list_tasks':
+                        assert.strictEqual(args?.state, 'in_progress');
+                        return { total: 0, shown: 0, tasks: [] };
                     default:
                         throw new Error(`outil inattendu ${name}`);
                 }
@@ -101,6 +110,11 @@ async function run(): Promise<void> {
     });
     assert.deepStrictEqual(s1.timers, []);
     assert.strictEqual(s1.wakeup, null);
+    assert.deepStrictEqual(s1.todos!.postits, [
+        { id: 'p1', title: 'Pain', ageDays: 1 },
+    ]);
+    assert.strictEqual(s1.agenda, null, 'agenda KO → section en échec');
+    assert.ok(s1.failed.includes('agenda'));
     assert.ok(
         !calls.some((c) => /^(turn|set|lock|unlock|play|pause)/.test(c)),
         'lecture seule',
@@ -122,6 +136,12 @@ async function run(): Promise<void> {
     clock = new Date(2026, 11, 1, 11, 30);
     const s4 = await provider();
     assert.strictEqual(s4.weather, null);
+
+    // Fenêtre d'agenda : jusqu'à la fin du mois suivant, ≤ 62 jours.
+    assert.strictEqual(agendaWindowDays(new Date(2026, 11, 1, 10)), 62);
+    assert.strictEqual(agendaWindowDays(new Date(2026, 11, 31, 23)), 32);
+    assert.strictEqual(agendaWindowDays(new Date(2026, 0, 31)), 29);
+    assert.strictEqual(agendaWindowDays(new Date(2026, 6, 1)), 62);
 
     console.log('widgets/provider.test.ts OK');
 }

@@ -1,5 +1,8 @@
 import assert from 'assert';
 import {
+    buildAgendaSection,
+    buildMonthSection,
+    buildTodos,
     buildWidgetSummary,
     dayLabel,
     mergePlayer,
@@ -141,6 +144,16 @@ assert.strictEqual(buildWidgetSummary({ ...empty, doors: [] }, now).door, null);
         text: 'Nuageux',
         min: 4,
         max: 10,
+        forecast: [
+            {
+                date: '2026-12-01',
+                min: 4,
+                max: 10,
+                icon: 'cloud-sun',
+                text: '',
+                rain: null,
+            },
+        ],
     });
     // Sans prévision : min/max null
     const s2 = buildWidgetSummary(
@@ -159,6 +172,7 @@ assert.strictEqual(buildWidgetSummary({ ...empty, doors: [] }, now).door, null);
         text: 'Ciel dégagé',
         min: null,
         max: null,
+        forecast: [],
     });
 }
 assert.strictEqual(weatherIcon('Orage'), 'storm');
@@ -330,6 +344,9 @@ assert.strictEqual(
         at: new Date(at).toISOString(),
         name: 'Semaine',
         source: 'phone',
+        room: null,
+        rampMin: null,
+        brief: false,
     });
     assert.strictEqual(
         buildWidgetSummary({ ...empty, wakeups: [] }, now).wakeup,
@@ -522,14 +539,17 @@ assert.strictEqual(
 {
     // Tout absent : toutes les sections sont en échec.
     assert.deepStrictEqual(buildWidgetSummary(empty, now).failed.sort(), [
+        'agenda',
         'days',
         'door',
         'lights',
         'mail',
+        'month',
         'parcels',
         'player',
         'presence',
         'timers',
+        'todos',
         'wakeup',
         'weather',
     ]);
@@ -547,6 +567,7 @@ assert.strictEqual(
             timers: [],
             parcels: [],
             mail: { triage: null, held: 0 },
+            todos: { postits: [], doing: { total: 0, tasks: [] } },
         },
         now,
     );
@@ -567,6 +588,178 @@ assert.strictEqual(
     assert.ok(bad.failed.includes('door'));
     assert.ok(bad.failed.includes('weather'));
     assert.ok(bad.failed.includes('player'));
+}
+
+// ── Agenda 7 jours : finis retirés aujourd'hui, couleur validée, plafond ──
+{
+    const agenda = [
+        {
+            date: '2026-12-01',
+            events: [
+                { title: 'Passé', start: '08:00', end: '09:00' },
+                {
+                    title: 'Point',
+                    start: '14:00',
+                    end: '15:00',
+                    color: '#AABBCC',
+                    mode: 'visio',
+                },
+                {
+                    title: 'Sem. 49',
+                    allDay: true,
+                    calendar: 'Numéros de semaine',
+                },
+                { title: 'Anniv', allDay: true, color: 'red' },
+            ],
+        },
+        {
+            date: '2026-12-03',
+            events: Array.from({ length: 9 }, (_, i) => ({
+                title: `E${i}`,
+                start: `1${i}:00`,
+            })),
+        },
+    ];
+    const a = buildAgendaSection(agenda, now)!;
+    assert.strictEqual(a.ok, true);
+    assert.strictEqual(a.days.length, 7);
+    assert.strictEqual(a.days[0].date, '2026-12-01');
+    assert.strictEqual(a.days[6].date, '2026-12-07');
+    assert.deepStrictEqual(
+        a.days[0].events.map((e) => e.title),
+        ['Anniv', 'Point'],
+    );
+    assert.strictEqual(a.days[0].events[1].color, '#aabbcc');
+    assert.strictEqual(a.days[0].events[1].mode, 'visio');
+    assert.strictEqual(a.days[0].events[0].color, null);
+    assert.strictEqual(a.days[2].events.length, 6);
+    assert.strictEqual(a.days[2].more, 3);
+    assert.deepStrictEqual(a.days[1].events, []);
+    assert.strictEqual(buildAgendaSection(null, now), null);
+    assert.strictEqual(buildAgendaSection([], now)!.ok, false);
+}
+
+// ── Mois : compteurs à partir d'aujourd'hui, fériés du mois et du suivant ──
+{
+    const m = buildMonthSection(
+        [
+            { date: '2026-11-30', events: [{ title: 'Hier' }] },
+            { date: '2026-12-01', events: [{ title: 'A' }, { title: 'B' }] },
+            { date: '2026-12-02', events: [] },
+            {
+                date: '2026-12-07',
+                events: [{ title: 'S', calendar: 'Numéros de semaine' }],
+            },
+            { date: '2027-01-31', events: [{ title: 'Fin' }] },
+        ],
+        now,
+    )!;
+    assert.strictEqual(m.from, '2026-12-01');
+    assert.strictEqual(m.to, '2027-01-31');
+    assert.deepStrictEqual(m.counts, { '2026-12-01': 2, '2027-01-31': 1 });
+    assert.deepStrictEqual(m.holidays, {
+        '2026-12-25': 'Noël',
+        '2027-01-01': "Jour de l'an",
+    });
+    assert.strictEqual(buildMonthSection(null, now), null);
+}
+
+// ── À faire : post-its et tâches en cours, bornés ─────────────────────────
+{
+    const t = buildTodos({
+        postits: [
+            ...Array.from({ length: 14 }, (_, i) => ({
+                id: `p${i}`,
+                title: `Post-it ${i}`,
+                ageDays: i,
+            })),
+            { id: 'x' },
+        ],
+        doing: {
+            total: 8,
+            shown: 8,
+            tasks: Array.from({ length: 8 }, (_, i) => ({
+                id: `t${i}`,
+                title: `Tâche ${i}`,
+                project: i ? 'yui' : null,
+            })),
+        },
+    })!;
+    assert.strictEqual(t.postits.length, 12);
+    assert.strictEqual(t.postitsMore, 2);
+    assert.deepStrictEqual(t.postits[3], {
+        id: 'p3',
+        title: 'Post-it 3',
+        ageDays: 3,
+    });
+    assert.strictEqual(t.doing.length, 6);
+    assert.strictEqual(t.doingMore, 2);
+    assert.strictEqual(t.doing[0].project, null);
+    assert.strictEqual(t.doing[1].project, 'yui');
+    // Yoji en panne des deux côtés → null (échec) ; un seul côté lisible → section.
+    assert.strictEqual(buildTodos({ postits: 'Erreur', doing: null }), null);
+    const half = buildTodos({ postits: [], doing: null })!;
+    assert.deepStrictEqual(half.doing, []);
+    assert.strictEqual(buildTodos(null), null);
+}
+
+// ── Météo : prévisions à partir d'aujourd'hui, réveil détaillé ─────────────
+{
+    const s = buildWidgetSummary(
+        {
+            ...empty,
+            weather: {
+                current: { temperature_c: 4.6, condition: 'Pluie' },
+                forecast: {
+                    forecast: [
+                        { date: '2026-11-30', temp_min_c: 0, temp_max_c: 1 },
+                        {
+                            date: '2026-12-01',
+                            condition: 'Ciel dégagé',
+                            temp_min_c: 2,
+                            temp_max_c: 9,
+                            precipitation_prob: 12.4,
+                        },
+                        { date: '2026-12-02', condition: 'Neige' },
+                    ],
+                },
+            },
+            wakeups: [
+                {
+                    at: now.getTime() + 3600e3,
+                    name: 'Semaine',
+                    source: 'phone',
+                    room: 'Chambre',
+                    rampMin: 15,
+                    brief: true,
+                },
+            ],
+        },
+        now,
+    );
+    assert.deepStrictEqual(s.weather!.forecast, [
+        {
+            date: '2026-12-01',
+            min: 2,
+            max: 9,
+            icon: 'sun',
+            text: 'Ciel dégagé',
+            rain: 12,
+        },
+        {
+            date: '2026-12-02',
+            min: null,
+            max: null,
+            icon: 'snow',
+            text: 'Neige',
+            rain: null,
+        },
+    ]);
+    assert.strictEqual(s.wakeup!.room, 'Chambre');
+    assert.strictEqual(s.wakeup!.rampMin, 15);
+    assert.strictEqual(s.wakeup!.brief, true);
+    assert.ok(s.failed.includes('todos'));
+    assert.ok(s.failed.includes('agenda'));
 }
 
 console.log('widgets/summary.test.ts OK');

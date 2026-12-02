@@ -6,7 +6,9 @@
 // HORS `failed` veut dire « rien à signaler » (réveil désactivé, aucune
 // porte…) : le widget efface l'ancienne valeur.
 
+import { frenchHolidays } from '../schedule/holidays';
 import {
+    addDays,
     DEFAULT_BACK,
     DEFAULT_LEAVE,
     localYmd,
@@ -32,8 +34,15 @@ export interface SummaryParts {
     plans: DayPlan[] | null;
     /** Vue d'agenda unifiée (`GET /calendar/agenda`) ; null = agenda KO. */
     agenda: Array<{ date: string; events: unknown[] }> | null;
-    /** Prochaines occurrences de réveil (nom résolu). */
-    wakeups: Array<{ at: number; name: string; source: string }> | null;
+    /** Prochaines occurrences de réveil (nom résolu, montée de lumière). */
+    wakeups: Array<{
+        at: number;
+        name: string;
+        source: string;
+        room?: string | null;
+        rampMin?: number | null;
+        brief?: boolean;
+    }> | null;
     /** Contenu brut de `timers.json`. */
     timers: unknown;
     /** `listParcels()`. */
@@ -45,6 +54,8 @@ export interface SummaryParts {
         triage: MailTriage | null;
         held: number | null;
     } | null;
+    /** `list_postits` + `list_tasks {state:'in_progress'}` bruts (Yoji). */
+    todos?: { postits: unknown; doing: unknown } | null;
 }
 
 export type WeatherIcon =
@@ -100,7 +111,10 @@ export type SummarySection =
     | 'timers'
     | 'parcels'
     | 'player'
-    | 'mail';
+    | 'mail'
+    | 'agenda'
+    | 'month'
+    | 'todos';
 
 export interface WidgetSummary {
     generatedAt: string;
@@ -115,9 +129,19 @@ export interface WidgetSummary {
         text: string;
         min: number | null;
         max: number | null;
+        /** Prévisions à partir d'aujourd'hui (≤ MAX_FORECAST jours). */
+        forecast?: WidgetForecastDay[];
     } | null;
     days: WidgetDay[] | null;
-    wakeup: { at: string; name: string; source: string } | null;
+    wakeup: {
+        at: string;
+        name: string;
+        source: string;
+        /** Pièce de la montée de lumière ; null = pas de lumière. */
+        room?: string | null;
+        rampMin?: number | null;
+        brief?: boolean;
+    } | null;
     timers: Array<{
         id: string;
         label: string;
@@ -139,9 +163,58 @@ export interface WidgetSummary {
         newSenders: number;
         held: number;
     } | null;
+    /** 7 jours d'agenda à partir d'aujourd'hui (widget Agenda). */
+    agenda?: {
+        ok: boolean;
+        days: Array<{
+            date: string;
+            events: WidgetAgendaEvent[];
+            more: number;
+        }>;
+    } | null;
+    /** Nombre d'événements par jour (widget Calendrier) + fériés. */
+    month?: {
+        from: string;
+        to: string;
+        ok: boolean;
+        counts: Record<string, number>;
+        holidays: Record<string, string>;
+    } | null;
+    /** Post-its et tâches en cours de Yoji (widget À faire). */
+    todos?: {
+        postits: Array<{ id: string; title: string; ageDays: number }>;
+        postitsMore: number;
+        doing: Array<{ id: string; title: string; project: string | null }>;
+        doingMore: number;
+    } | null;
+}
+
+export interface WidgetForecastDay {
+    date: string;
+    min: number | null;
+    max: number | null;
+    icon: WeatherIcon;
+    text: string;
+    rain: number | null;
+}
+
+export interface WidgetAgendaEvent {
+    title: string;
+    start: string | null;
+    end: string | null;
+    allDay: boolean;
+    mode: 'visio' | 'onsite' | 'unknown';
+    /** Couleur de la source (#rrggbb) ; null si inconnue. */
+    color: string | null;
 }
 
 export const MAX_EVENTS_PER_DAY = 8;
+export const AGENDA_DAYS = 7;
+export const MAX_AGENDA_EVENTS_PER_DAY = 6;
+export const MAX_FORECAST = 6;
+export const MAX_POSTITS = 12;
+export const MAX_DOING = 6;
+const COLOR = /^#[0-9a-f]{6}$/i;
 export const MAX_TITLE = 80;
 export const MAX_TIMERS = 8;
 export const MAX_PARCELS = 10;
@@ -218,6 +291,7 @@ function buildWeather(
     const text = String(w.current.condition ?? '');
     let min: number | null = null;
     let max: number | null = null;
+    const forecast: WidgetForecastDay[] = [];
     if (isObj(w.forecast) && Array.isArray(w.forecast.forecast)) {
         const days = w.forecast.forecast.filter(isObj);
         const d = days.find((x) => x.date === today) ?? days[0];
@@ -225,8 +299,29 @@ function buildWeather(
             min = num(d.temp_min_c);
             max = num(d.temp_max_c);
         }
+        for (const x of days) {
+            if (typeof x.date !== 'string' || x.date < today) continue;
+            if (forecast.length >= MAX_FORECAST) break;
+            const t = String(x.condition ?? '');
+            const rain = num(x.precipitation_prob);
+            forecast.push({
+                date: x.date,
+                min: num(x.temp_min_c),
+                max: num(x.temp_max_c),
+                icon: weatherIcon(t),
+                text: t,
+                rain: rain === null ? null : Math.round(rain),
+            });
+        }
     }
-    return { temp: Math.round(temp), icon: weatherIcon(text), text, min, max };
+    return {
+        temp: Math.round(temp),
+        icon: weatherIcon(text),
+        text,
+        min,
+        max,
+        forecast,
+    };
 }
 
 // ── Journées ───────────────────────────────────────────────────────────────
@@ -273,7 +368,10 @@ function toEvent(
 }
 
 /** Fini à `nowHm` ? (horaire, fin connue — ou début si fin inconnue). */
-function isOver(e: WidgetEvent, nowHm: string): boolean {
+function isOver(
+    e: Pick<WidgetEvent, 'allDay' | 'start' | 'end'>,
+    nowHm: string,
+): boolean {
     if (e.allDay) return false;
     // Fin avant le début = passe minuit : jamais fini aujourd'hui.
     if (e.end && e.start && e.end < e.start) return false;
@@ -329,6 +427,154 @@ function buildDays(
 }
 
 // ── Lecteur (même fusion que l'app, `mobile/app/lib/player.ts`) ────────────
+
+function agendaByDate(agenda: SummaryParts['agenda']): Map<string, unknown[]> {
+    const byDate = new Map<string, unknown[]>();
+    if (!Array.isArray(agenda)) return byDate;
+    for (const d of agenda) {
+        if (isObj(d) && typeof d.date === 'string' && Array.isArray(d.events))
+            byDate.set(d.date, d.events);
+    }
+    return byDate;
+}
+
+function nowHmOf(now: Date): string {
+    const hm = (n: number) => String(n).padStart(2, '0');
+    return `${hm(now.getHours())}:${hm(now.getMinutes())}`;
+}
+
+function agendaEvent(
+    raw: unknown,
+): (WidgetAgendaEvent & { calendar: string | null }) | null {
+    const e = toEvent(raw);
+    if (!e) return null;
+    const color =
+        isObj(raw) && typeof raw.color === 'string' && COLOR.test(raw.color)
+            ? raw.color.toLowerCase()
+            : null;
+    return {
+        title: e.title,
+        start: e.start,
+        end: e.end,
+        allDay: e.allDay,
+        mode: e.mode,
+        color,
+        calendar: e.calendar,
+    };
+}
+
+const byStart = (
+    a: { allDay: boolean; start: string | null },
+    b: { allDay: boolean; start: string | null },
+) =>
+    (a.allDay ? '' : a.start ?? '~').localeCompare(
+        b.allDay ? '' : b.start ?? '~',
+    );
+
+/** 7 jours à partir d'aujourd'hui ; les événements finis du jour sont retirés. */
+export function buildAgendaSection(
+    agenda: SummaryParts['agenda'],
+    now: Date,
+): WidgetSummary['agenda'] {
+    if (!Array.isArray(agenda)) return null;
+    const byDate = agendaByDate(agenda);
+    const today = localYmd(now);
+    const nowHm = nowHmOf(now);
+    const days = Array.from({ length: AGENDA_DAYS }, (_, i) => {
+        const date = addDays(today, i);
+        const evs = (byDate.get(date) ?? [])
+            .map(agendaEvent)
+            .filter(
+                (e): e is NonNullable<ReturnType<typeof agendaEvent>> => !!e,
+            )
+            .filter((e) => !(e.calendar && WEEK_CAL_RE.test(e.calendar)))
+            .filter((e) => date !== today || !isOver(e, nowHm))
+            .map(({ calendar: _c, ...e }) => e)
+            .sort(byStart);
+        return {
+            date,
+            events: evs.slice(0, MAX_AGENDA_EVENTS_PER_DAY),
+            more: Math.max(0, evs.length - MAX_AGENDA_EVENTS_PER_DAY),
+        };
+    });
+    return { ok: byDate.size > 0, days };
+}
+
+/**
+ * Compteurs par jour d'aujourd'hui à la fin de la fenêtre lue, et fériés du
+ * mois courant et du suivant (calculés, donc aussi pour les jours passés).
+ */
+export function buildMonthSection(
+    agenda: SummaryParts['agenda'],
+    now: Date,
+): WidgetSummary['month'] {
+    if (!Array.isArray(agenda)) return null;
+    const today = localYmd(now);
+    const counts: Record<string, number> = {};
+    let to = today;
+    for (const [date, events] of agendaByDate(agenda)) {
+        if (date < today) continue;
+        if (date > to) to = date;
+        const n = events
+            .map(agendaEvent)
+            .filter(
+                (e) => e && !(e.calendar && WEEK_CAL_RE.test(e.calendar)),
+            ).length;
+        if (n > 0) counts[date] = n;
+    }
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const first = localYmd(new Date(y, m, 1));
+    const last = localYmd(new Date(y, m + 2, 0));
+    const holidays: Record<string, string> = {};
+    for (const year of [y, y + 1]) {
+        for (const [date, name] of frenchHolidays(year)) {
+            if (date >= first && date <= last) holidays[date] = name;
+        }
+    }
+    return { from: today, to, ok: true, counts, holidays };
+}
+
+/** Post-its (ordre Yoji) et tâches en cours, bornés. */
+export function buildTodos(
+    todos: SummaryParts['todos'],
+): WidgetSummary['todos'] {
+    if (!todos) return null;
+    const postitsRaw = Array.isArray(todos.postits) ? todos.postits : null;
+    const doingList =
+        isObj(todos.doing) && Array.isArray(todos.doing.tasks)
+            ? (todos.doing.tasks as unknown[])
+            : Array.isArray(todos.doing)
+            ? (todos.doing as unknown[])
+            : null;
+    if (!postitsRaw && !doingList) return null;
+    const postits = (postitsRaw ?? [])
+        .filter(isObj)
+        .filter((p) => str(p.id) && str(p.title))
+        .map((p) => ({
+            id: String(p.id),
+            title: clip(String(p.title), MAX_TITLE),
+            ageDays: Math.max(0, Math.floor(num(p.ageDays) ?? 0)),
+        }));
+    const doingTotal = isObj(todos.doing) ? num(todos.doing.total) : null;
+    const doing = (doingList ?? [])
+        .filter(isObj)
+        .filter((t) => str(t.id) && str(t.title))
+        .map((t) => ({
+            id: String(t.id),
+            title: clip(String(t.title), MAX_TITLE),
+            project: str(t.project),
+        }));
+    return {
+        postits: postits.slice(0, MAX_POSTITS),
+        postitsMore: Math.max(0, postits.length - MAX_POSTITS),
+        doing: doing.slice(0, MAX_DOING),
+        doingMore: Math.max(
+            0,
+            Math.max(doingTotal ?? 0, doing.length) - MAX_DOING,
+        ),
+    };
+}
 
 const SOURCE_LABELS: Record<string, string> = {
     spotify: 'Spotify',
@@ -518,6 +764,9 @@ export function buildWidgetSummary(
                           at: new Date(next.at).toISOString(),
                           name: next.name,
                           source: next.source,
+                          room: next.room ?? null,
+                          rampMin: next.room ? num(next.rampMin) : null,
+                          brief: next.brief === true,
                       }
                     : null;
             },
@@ -562,6 +811,9 @@ export function buildWidgetSummary(
                 held: held ?? 0,
             };
         }),
+        agenda: section('agenda', () => buildAgendaSection(parts.agenda, now)),
+        month: section('month', () => buildMonthSection(parts.agenda, now)),
+        todos: section('todos', () => buildTodos(parts.todos ?? null)),
     };
     return summary;
 }

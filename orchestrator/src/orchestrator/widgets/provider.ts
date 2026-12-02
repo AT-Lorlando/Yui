@@ -33,12 +33,23 @@ export interface WidgetSummaryDeps {
         from: string,
         days: number,
     ) => Promise<Array<{ date: string; events: unknown[] }> | null>;
-    wakeups?: () => Array<{ at: number; name: string; source: string }>;
+    wakeups?: () => NonNullable<SummaryParts['wakeups']>;
     timers?: () => unknown;
     parcels?: () => unknown[];
     mailTriage?: () => MailTriage | null;
     heldCount?: () => number;
     now?: () => Date;
+}
+
+/**
+ * Jours d'agenda à lire : d'aujourd'hui à la fin du mois suivant (widget
+ * Calendrier), plafonné à 62 (limite de `GET /calendar/agenda`).
+ */
+export function agendaWindowDays(now: Date): number {
+    const end = new Date(now.getFullYear(), now.getMonth() + 2, 0);
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const days = Math.round((end.getTime() - start.getTime()) / 86400e3) + 1;
+    return Math.min(62, Math.max(2, days));
 }
 
 /** Contenu brut de `timers.json` (écrit par mcp-timer) ; absent → []. */
@@ -86,7 +97,7 @@ export function createWidgetSummaryProvider(
         const [current, forecast] = await Promise.all([
             withDeadline(() => deps.callTool('get_current_weather'), deadline),
             withDeadline(
-                () => deps.callTool('get_forecast', { days: 2 }),
+                () => deps.callTool('get_forecast', { days: 7 }),
                 deadline,
             ),
         ]);
@@ -104,8 +115,8 @@ export function createWidgetSummaryProvider(
         const now = clock();
         const nowMs = now.getTime();
         const today = localYmd(now);
-        const tool = (name: string) =>
-            withDeadline(() => deps.callTool(name), deadline);
+        const tool = (name: string, args?: Record<string, unknown>) =>
+            withDeadline(() => deps.callTool(name, args), deadline);
         const local = <T>(fn: (() => T) | undefined) =>
             fn ? withDeadline(() => fn(), deadline) : Promise.resolve(null);
 
@@ -122,6 +133,8 @@ export function createWidgetSummaryProvider(
             parcels,
             triage,
             held,
+            postits,
+            doing,
         ] = await Promise.all([
             tool('list_doors'),
             tool('list_lights'),
@@ -130,7 +143,10 @@ export function createWidgetSummaryProvider(
                 ? withDeadline(() => deps.dayPlans!(today, 2), deadline)
                 : Promise.resolve(null),
             deps.agenda
-                ? withDeadline(() => deps.agenda!(today, 2), deadline)
+                ? withDeadline(
+                      () => deps.agenda!(today, agendaWindowDays(now)),
+                      deadline,
+                  )
                 : Promise.resolve(null),
             tool('get_playback_state'),
             tool('wiim_status'),
@@ -139,6 +155,8 @@ export function createWidgetSummaryProvider(
             local(deps.parcels),
             local(deps.mailTriage),
             local(deps.heldCount),
+            tool('list_postits'),
+            tool('list_tasks', { state: 'in_progress', limit: 20 }),
         ]);
 
         let presence: string | null = null;
@@ -170,6 +188,10 @@ export function createWidgetSummaryProvider(
                               triage: triage as MailTriage | null,
                               held: held as number | null,
                           },
+                todos:
+                    postits === null && doing === null
+                        ? null
+                        : { postits, doing },
             },
             now,
         );
