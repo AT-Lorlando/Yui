@@ -48,7 +48,13 @@ import { buildServerConfigs } from './serverConfigs';
 import { toolAudience, isLlmVisible } from './toolAudience';
 import { logActivity } from './activityLog';
 import { resolveLlm } from './llmRouter';
-import { capToolResult, fitMessagesToBudget } from './contextBudget';
+import { completeFor, llmFor } from './llm/client';
+import type { LlmFeature } from './llm/config';
+import {
+    capToolResult,
+    contextBudgetChars,
+    fitMessagesToBudget,
+} from './contextBudget';
 
 /** Max messages kept in the rolling conversation buffer (user + assistant pairs). */
 const HISTORY_MAX = 10;
@@ -64,7 +70,6 @@ import { StreamCleaner, stripMarkdownForTts } from './streamClean';
 const STREAM_HOLD_CHARS = Number(process.env.STREAM_HOLD_CHARS ?? 48);
 
 export class Orchestrator {
-    private openai: OpenAI;
     private clients: Map<string, Client> = new Map();
     private collectedTools: CollectedTool[] = [];
     private servers: McpServerConfig[];
@@ -75,10 +80,6 @@ export class Orchestrator {
     private deviceStateTimer?: NodeJS.Timeout;
 
     constructor(servers: McpServerConfig[]) {
-        this.openai = new OpenAI({
-            apiKey: env.LLM_API_KEY,
-            ...(env.LLM_BASE_URL && { baseURL: env.LLM_BASE_URL }),
-        });
         this.servers = servers;
         this.conversations = new ConversationManager({
             saveStories: env.SAVE_STORIES,
@@ -91,10 +92,12 @@ export class Orchestrator {
     }
 
     async init(): Promise<void> {
-        Logger.info(
-            `LLM: model=${env.LLM_MODEL}` +
-                (env.LLM_BASE_URL ? ` baseURL=${env.LLM_BASE_URL}` : ''),
-        );
+        {
+            const chat = llmFor('chat');
+            Logger.info(
+                `LLM: ${chat.profile} model=${chat.model} baseURL=${chat.provider.baseUrl} (réglages : data/config/llm.json)`,
+            );
+        }
         Logger.info('Connecting to MCP servers…');
         for (const serverConfig of this.servers) {
             try {
@@ -306,8 +309,13 @@ export class Orchestrator {
         messages: OpenAI.Chat.ChatCompletionMessageParam[],
         baseChars: number,
         protectedFrom: number,
+        contextTokens: number,
     ): void {
-        const fit = fitMessagesToBudget(messages, { baseChars, protectedFrom });
+        const fit = fitMessagesToBudget(messages, {
+            baseChars,
+            protectedFrom,
+            budgetChars: contextBudgetChars(contextTokens),
+        });
         if (fit.actions.length) {
             Logger.warn(
                 `[context] requête ${fit.before} → ${
@@ -411,18 +419,14 @@ export class Orchestrator {
      * Appel LLM borné, sans tools — pour la formulation proactive et les digests.
      * Garantit que le chemin proactif ne peut ni agir ni halluciner une action.
      */
-    async complete(system: string, user: string): Promise<string> {
-        const response = await this.openai.chat.completions.create({
-            model: env.LLM_MODEL,
-            messages: [
-                { role: 'system', content: system },
-                { role: 'user', content: user },
-            ],
-            // Reformulations proactives, corrélation colis… : pas besoin de
-            // raisonner, besoin d'être rapide (ignoré hors llama.cpp).
-            chat_template_kwargs: { enable_thinking: false },
-        } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
-        return response.choices[0]?.message?.content?.trim() ?? '';
+    async complete(
+        system: string,
+        user: string,
+        feature: LlmFeature = 'proactive',
+    ): Promise<string> {
+        // Reformulations proactives, corrélation colis… : pas besoin de
+        // raisonner, besoin d'être rapide (coupé si le fournisseur le permet).
+        return completeFor(feature, system, user);
     }
 
     async processOrder(
@@ -469,6 +473,7 @@ export class Orchestrator {
                 messages,
                 systemPrompt.length + toolsChars,
                 1 + state.history.length,
+                llm.contextTokens,
             );
 
             const response = await llm.client.chat.completions.create({
@@ -598,6 +603,7 @@ export class Orchestrator {
                 messages,
                 systemPrompt.length + toolsChars,
                 1 + state.history.length,
+                llm.contextTokens,
             );
 
             const stream = await llm.client.chat.completions.create({
@@ -971,19 +977,22 @@ export class Orchestrator {
         const MAX_TURNS = 10;
         let finalResponse = '';
         const toolsChars = JSON.stringify(allTools).length;
+        const llm = llmFor('chat', { thinking: true });
         for (let turn = 0; turn < MAX_TURNS; turn++) {
             this.fitContext(
                 messages,
                 systemPrompt.length + toolsChars,
                 1 + priorHistory.length,
+                llm.contextTokens,
             );
-            const response = await this.openai.chat.completions.create({
-                model: env.LLM_MODEL,
+            const response = await llm.client.chat.completions.create({
+                model: llm.model,
                 messages,
                 tools: allTools.length > 0 ? allTools : undefined,
                 tool_choice: allTools.length > 0 ? 'auto' : undefined,
                 temperature,
-            });
+                ...llm.extraBody,
+            } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
             const choice = response.choices[0];
             const assistantMessage = choice.message;
             messages.push(assistantMessage);

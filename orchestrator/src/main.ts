@@ -202,7 +202,8 @@ async function main() {
 
     // Proactivité : observe présence/météo/agenda/mail et notifie/agit de sa propre initiative
     const proactive = initProactive({
-        complete: (system, user) => orchestrator.complete(system, user),
+        complete: (system, user, feature) =>
+            orchestrator.complete(system, user, feature ?? 'proactive'),
         notify: (text) => sendNotification(text),
         speak: (text) => speakViaPipeline(text),
         presenceState: () => presence.getState(),
@@ -261,7 +262,8 @@ async function main() {
 
     const agendaSecretary = new AgendaSecretary({
         callTool: (tool, args) => orchestrator.callTool(tool, args ?? {}),
-        complete: (system, user) => orchestrator.complete(system, user),
+        complete: (system, user) =>
+            orchestrator.complete(system, user, 'agenda'),
     });
 
     const dashboardProvider = createDashboardProvider({

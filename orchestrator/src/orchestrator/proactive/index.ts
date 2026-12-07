@@ -251,7 +251,7 @@ export class ProactiveEngine {
         this.mailJournal = new MailJournal();
         this.courier = new MailCourier({
             deviceHandler: (t, a) => this.mailToolCall(t, a),
-            complete: (sys, user) => this.deps.complete(sys, user),
+            complete: (sys, user) => this.deps.complete(sys, user, 'mail'),
             senders: this.mailSenders,
             orders: this.mailOrders,
             journal: this.mailJournal,
@@ -277,7 +277,8 @@ export class ProactiveEngine {
                 takeFulfilled: () => this.takeMailFulfilled(),
             },
             orders: this.mailOrders,
-            complete: (sys, user) => this.deps.complete(sys, user),
+            // Le seul usage LLM des connecteurs : la lecture des mails de colis.
+            complete: (sys, user) => this.deps.complete(sys, user, 'parcels'),
             subscribePresence: (cb) => this.deps.subscribePresence(cb),
             legacy: {
                 weather: this.cfg.weather,

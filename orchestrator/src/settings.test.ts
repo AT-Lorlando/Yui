@@ -22,8 +22,7 @@ function tmpDir(): string {
 function run(): void {
     // ── settingsFromEnv: defaults when env empty ──────────────────────────────
     const def = settingsFromEnv({});
-    assert.strictEqual(def.llm.model, 'gpt-4o-mini');
-    assert.strictEqual(def.llm.baseUrl, undefined);
+    assert.strictEqual('llm' in def, false, "l'IA vit dans llm.json");
     assert.strictEqual(def.tts.speed, 1.0);
     assert.strictEqual(def.logging.level, 'info');
     assert.strictEqual(def.conversation.windowSeconds, 20);
@@ -36,8 +35,6 @@ function run(): void {
 
     // ── settingsFromEnv: reads + coerces env values ───────────────────────────
     const fromEnv = settingsFromEnv({
-        LLM_MODEL: 'deepseek-chat',
-        LLM_BASE_URL: 'https://api.deepseek.com',
         XTTS_SPEED: '1.15',
         SAVE_STORIES: 'true',
         LOG_LEVEL: 'debug',
@@ -45,8 +42,6 @@ function run(): void {
         PRESENCE_ARRIVAL_RADIUS_M: '150',
         PRESENCE_ARRIVAL_SCENE: 'retour-maison',
     });
-    assert.strictEqual(fromEnv.llm.model, 'deepseek-chat');
-    assert.strictEqual(fromEnv.llm.baseUrl, 'https://api.deepseek.com');
     assert.strictEqual(fromEnv.tts.speed, 1.15);
     assert.strictEqual(fromEnv.stories.save, true);
     assert.strictEqual(fromEnv.logging.level, 'debug');
@@ -94,9 +89,8 @@ function run(): void {
     assert.strictEqual(e.XTTS_SPEED, '1.4');
     assert.strictEqual(e.SAVE_STORIES, 'true');
     assert.strictEqual(e.LOG_LEVEL, 'info');
-    assert.strictEqual(e.LLM_MODEL, 'gpt-4o-mini');
     assert.strictEqual(e.PRESENCE_ARRIVAL_RADIUS_M, '200');
-    assert.ok(!('LLM_BASE_URL' in e), 'undefined baseUrl must not be written');
+    assert.ok(!('LLM_MODEL' in e), "l'IA n'est plus poussée dans l'env");
 
     // ── loadSettings: seeds file when missing, then reads it back ─────────────
     const dir = tmpDir();

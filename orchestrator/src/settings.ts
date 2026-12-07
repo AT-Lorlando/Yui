@@ -24,19 +24,9 @@ export type LogLevel =
     | 'silly';
 
 export interface Settings {
-    llm: {
-        model: string;
-        baseUrl: string | undefined;
-        /** custom (modèle local des réglages) | deepseek | claude | auto */
-        profile: string;
-        /** Profil utilisé pour les ordres complexes quand profile = auto. */
-        smartProfile: string;
-        /** Régime de raisonnement du modèle local : auto | always | never. */
-        thinking: string;
-        /** Second petit serveur (classification + domotique) — optionnel. */
-        fastBaseUrl?: string;
-        fastModel?: string;
-    };
+    // L'IA (fournisseurs, modèles, choix par fonctionnalité) vit dans
+    // data/config/llm.json (orchestrator/llm/) ; un ancien bloc `llm` de ce
+    // fichier n'est plus lu que pour amorcer llm.json.
     tts: { speed: number; speaker: string };
     /** Préférences d'affichage de l'app (partagées entre appareils). */
     ui: { sceneLabelOrder: string[] };
@@ -79,15 +69,6 @@ function num(v: string | undefined, fallback: number): number {
 /** Build a full Settings object from env values, falling back to defaults. */
 export function settingsFromEnv(env: EnvSource): Settings {
     return {
-        llm: {
-            model: env.LLM_MODEL ?? 'gpt-4o-mini',
-            baseUrl: env.LLM_BASE_URL,
-            profile: env.LLM_PROFILE ?? 'custom',
-            smartProfile: env.LLM_SMART_PROFILE ?? 'claude',
-            thinking: env.LLM_THINKING ?? 'auto',
-            fastBaseUrl: env.LLM_FAST_BASE_URL,
-            fastModel: env.LLM_FAST_MODEL,
-        },
         tts: {
             speed: num(env.XTTS_SPEED, 1.0),
             speaker: env.XTTS_SPEAKER ?? 'Lilya Stainthorpe',
@@ -126,8 +107,6 @@ export function applyToEnv(
     s: Settings,
     env: Record<string, string | undefined> = process.env,
 ): void {
-    env.LLM_MODEL = s.llm.model;
-    if (s.llm.baseUrl !== undefined) env.LLM_BASE_URL = s.llm.baseUrl;
     env.XTTS_SPEED = String(s.tts.speed);
     env.XTTS_SPEAKER = s.tts.speaker;
     env.LOG_LEVEL = s.logging.level;

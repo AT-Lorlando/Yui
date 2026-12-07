@@ -29,6 +29,7 @@ import { paletteRoutes } from './routes/palettes';
 import { calendarRoutes } from './routes/calendar';
 import { calendarSourcesRoutes } from './routes/calendarSources';
 import { scheduleRoutes } from './routes/schedule';
+import { llmRoutes } from './routes/llm';
 import { wakeupRoutes } from './routes/wakeups';
 import { widgetRoutes } from './routes/widgets';
 import { notifyRoutes } from './routes/notify';
@@ -436,6 +437,7 @@ export class HttpSource implements InputSource {
         }
         app.use('/', paletteRoutes(requireAuth));
         app.use('/', scheduleRoutes(requireAuth, toolsHandler));
+        app.use('/', llmRoutes(requireAuth));
         app.use('/', calendarRoutes(requireAuth, toolsHandler));
         app.use('/', calendarSourcesRoutes(requireAuth, toolsHandler));
         app.use('/', wakeupRoutes(requireAuth));

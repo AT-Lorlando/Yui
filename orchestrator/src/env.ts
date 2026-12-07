@@ -3,9 +3,6 @@ dotenv.config({ path: '.env' });
 
 export interface Env {
     NODE_ENV: 'development' | 'production';
-    LLM_API_KEY: string;
-    LLM_BASE_URL: string | undefined;
-    LLM_MODEL: string;
     LOG_LEVEL: 'error' | 'warn' | 'info' | 'verbose' | 'debug' | 'silly';
     HUE_BRIDGE_IP: string | undefined;
     HUE_USERNAME: string | undefined;
@@ -25,10 +22,6 @@ export interface Env {
 
 export const env: Env = {
     NODE_ENV: (process.env.NODE_ENV as Env['NODE_ENV']) ?? 'development',
-    LLM_API_KEY: (process.env.LLM_API_KEY ??
-        process.env.OPENAI_API_KEY) as string,
-    LLM_BASE_URL: process.env.LLM_BASE_URL,
-    LLM_MODEL: process.env.LLM_MODEL ?? 'gpt-4o-mini',
     LOG_LEVEL: (process.env.LOG_LEVEL as Env['LOG_LEVEL']) ?? 'info',
     HUE_BRIDGE_IP: process.env.HUE_BRIDGE_IP,
     HUE_USERNAME: process.env.HUE_USERNAME,

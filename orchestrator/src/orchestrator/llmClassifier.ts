@@ -17,7 +17,7 @@ import { resolveGroups } from './serverGroups';
  *  - `domotique`    : action ou lecture d'état directe → local, sans thinking
  *  - `conversation` : question simple, papotage         → local, sans thinking
  *  - `complexe`     : planification, rédaction, multi-étapes, raisonnement
- *                     → smartProfile (ou local avec thinking)
+ *                     → fournisseur `chat.complex`, raisonnement permis
  */
 
 export type OrderCategory = 'domotique' | 'conversation' | 'complexe';
@@ -58,13 +58,13 @@ const CLASSIFY_SYSTEM =
     'simple ou papotage. complexe = planification, rédaction, comparaison, ' +
     "raisonnement ou tâche à plusieurs étapes. Pas d'autre texte.";
 
-const CLASSIFY_TIMEOUT_MS = Number(process.env.LLM_CLASSIFY_TIMEOUT_MS ?? 900);
-
 /** Étage 2 : classification LLM éclair (thinking off, deadline stricte). */
 async function llmCategory(
     order: string,
     client: OpenAI,
     model: string,
+    timeoutMs: number,
+    extraBody: Record<string, unknown>,
 ): Promise<OrderCategory | null> {
     try {
         const response = await client.chat.completions.create(
@@ -77,9 +77,9 @@ async function llmCategory(
                 temperature: 0,
                 max_tokens: 20,
                 // llama.cpp/Qwen : pas de raisonnement pour classifier.
-                chat_template_kwargs: { enable_thinking: false },
+                ...extraBody,
             } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming,
-            { timeout: CLASSIFY_TIMEOUT_MS },
+            { timeout: timeoutMs, maxRetries: 0 },
         );
         const raw = response.choices[0]?.message?.content ?? '';
         const json = /\{[\s\S]*?\}/.exec(raw)?.[0];
@@ -96,18 +96,25 @@ async function llmCategory(
 }
 
 /**
- * Classifie un ordre. `client`/`model` = le LLM de classification (le local,
- * ou le petit modèle dédié si configuré).
+ * Classifie un ordre. `client`/`model` = le LLM de la fonctionnalité
+ * `classifier` (réglée dans llm.json).
  */
 export async function classifyOrder(
     order: string,
     client: OpenAI,
     model: string,
+    opts: { timeoutMs?: number; extraBody?: Record<string, unknown> } = {},
 ): Promise<Classification> {
     const fast = fastPathCategory(order);
     if (fast) return { category: fast, source: 'fast-path' };
 
-    const llm = await llmCategory(order, client, model);
+    const llm = await llmCategory(
+        order,
+        client,
+        model,
+        opts.timeoutMs ?? 900,
+        opts.extraBody ?? {},
+    );
     if (llm) return { category: llm, source: 'llm' };
 
     return {

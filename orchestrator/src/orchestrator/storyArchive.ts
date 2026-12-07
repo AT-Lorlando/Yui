@@ -1,7 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import OpenAI from 'openai';
-import { env } from '../env';
+import { llmFor } from './llm/client';
 import Logger from '../logger';
 import { dataPath } from '@yui/shared';
 import { StoryEntry } from './story';
@@ -162,11 +161,8 @@ export function listConversations(scope: ConversationScope): StoryIndexEntry[] {
     return index.filter((e) => e.finished && !e.domotics && !e.parentId);
 }
 
-function makeOpenAI(): OpenAI {
-    return new OpenAI({
-        apiKey: env.LLM_API_KEY,
-        ...(env.LLM_BASE_URL && { baseURL: env.LLM_BASE_URL }),
-    });
+function memoryLlm() {
+    return llmFor('memory');
 }
 
 // ── Summarization ─────────────────────────────────────────────────────────────
@@ -179,8 +175,10 @@ async function summarizeTranscript(entries: StoryEntry[]): Promise<string> {
         .join('\n');
     if (!transcript.trim()) return '';
     try {
-        const response = await makeOpenAI().chat.completions.create({
-            model: env.LLM_MODEL,
+        const llm = memoryLlm();
+        const response = await llm.client.chat.completions.create({
+            ...llm.extraBody,
+            model: llm.model,
             messages: [
                 {
                     role: 'system',
@@ -353,8 +351,10 @@ async function searchPage(
         .map((e, i) => `[${i + 1}] ${e.date} — ${e.summary} (id: ${e.id})`)
         .join('\n');
 
-    const response = await makeOpenAI().chat.completions.create({
-        model: env.LLM_MODEL,
+    const llm = memoryLlm();
+    const response = await llm.client.chat.completions.create({
+        ...llm.extraBody,
+        model: llm.model,
         messages: [
             {
                 role: 'system',

@@ -20,6 +20,7 @@ const REGISTRY: Record<string, DataCategory> = {
     'smartthings.json': 'shared',
     // config — hand-edited, versionable
     'settings.json': 'config',
+    'llm.json': 'config',
     'integrations.json': 'config',
     'scenes.json': 'config',
     'automations.json': 'config',

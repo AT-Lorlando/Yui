@@ -1,4 +1,5 @@
 import type { PresenceState } from '../presence';
+import type { LlmFeature } from '../llm/config';
 
 export type Importance = 'info' | 'utile' | 'urgent' | 'critique';
 export type Chattiness = 'discret' | 'normal' | 'bavard';
@@ -81,7 +82,12 @@ export interface ProactiveConfig {
 }
 
 export interface ProactiveDeps {
-    complete: (system: string, user: string) => Promise<string>;
+    /** Appel LLM sans outils ; `feature` choisit le fournisseur (défaut : proactive). */
+    complete: (
+        system: string,
+        user: string,
+        feature?: LlmFeature,
+    ) => Promise<string>;
     notify: (text: string) => Promise<void>;
     speak: (text: string) => Promise<void>;
     presenceState: () => PresenceState;
