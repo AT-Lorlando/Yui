@@ -2,7 +2,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import Logger from './logger';
-import { dataPath } from '@yui/shared';
+import {
+    dataPath,
+    orchestratorLanUrl,
+    orchestratorLocalUrl,
+} from '@yui/shared';
 
 const TIMERS_FILE = dataPath('timers.json');
 
@@ -71,18 +75,12 @@ async function blinkRoom(roomName: string): Promise<void> {
     }
 }
 
-// Base URL where sonneries are served by the orchestrator (e.g. http://10.0.0.101:3000/sonneries)
-const RINGTONE_BASE_URL = (
-    process.env.RINGTONE_BASE_URL ?? 'http://localhost:3000/ringtones'
-).replace(/\/$/, '');
+// Sonneries servies par l'orchestrateur, lues par l'enceinte (IP LAN)
+const RINGTONE_BASE_URL = `${orchestratorLanUrl()}/ringtones`;
 // Local path to ringtones directory — used to pick a random file
-const RINGTONE_DIR = path.resolve(
-    process.cwd(),
-    process.env.RINGTONE_DIR ?? 'assets/ringtones',
-);
+const RINGTONE_DIR = path.resolve(process.cwd(), 'assets/ringtones');
 // Orchestrator chime endpoint — receives { url } and casts it
-const CHIME_ENDPOINT =
-    process.env.CHIME_ENDPOINT ?? 'http://localhost:3000/chime';
+const CHIME_ENDPOINT = `${orchestratorLocalUrl()}/chime`;
 
 async function castRingtone(): Promise<void> {
     let files: string[] = [];

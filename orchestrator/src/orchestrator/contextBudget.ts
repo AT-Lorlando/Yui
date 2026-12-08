@@ -21,8 +21,7 @@ import type OpenAI from 'openai';
  * français sous le tokenizer Qwen tournent entre 2,8 et 3,5).
  */
 
-export const TOOL_RESULT_MAX_CHARS =
-    Number(process.env.TOOL_RESULT_MAX_CHARS) || 12_000;
+export const TOOL_RESULT_MAX_CHARS = 12_000;
 /** Fenêtre par défaut ; celle du fournisseur vient de llm.json (`contextTokens`). */
 export const LLM_CONTEXT_TOKENS = 65_536;
 const CHARS_PER_TOKEN = 3;

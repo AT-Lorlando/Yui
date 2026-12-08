@@ -4,7 +4,7 @@
 // ON puis OFF trop vite → état « off », ampli allumé). Pur, testé.
 
 /** Défaut : ~5 s, le temps de cycle d'alimentation observé sur le SR4500. */
-export const AMP_SETTLE_MS = Number(process.env.AMP_SETTLE_MS ?? 5000);
+export const AMP_SETTLE_MS = 5000;
 
 /** Millisecondes à attendre avant d'envoyer le prochain toggle. */
 export function settleDelay(

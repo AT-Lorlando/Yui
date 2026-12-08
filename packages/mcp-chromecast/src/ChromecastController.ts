@@ -1,21 +1,20 @@
 import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { dataPath } from '@yui/shared';
+import { dataPath, orchestratorLanUrl } from '@yui/shared';
 import Logger from './logger';
 import { parsePackages } from './shieldApps';
 
 const CAST_SCRIPT = path.join(__dirname, '..', 'cast.py');
 const ATV_SCRIPT = path.join(__dirname, '..', 'atv_launch.py');
 const HOST = process.env.CHROMECAST_HOST ?? '10.0.0.140';
-const PORT = String(process.env.CHROMECAST_PORT ?? '8009');
+const PORT = '8009';
 // Fully tourne sur la Google TV (= même appareil que le Chromecast). On la lance
 // via le protocole Android TV Remote (cert/clé appairés une fois), pas via ADB
 // ni le Remote Admin PLUS payant de Fully.
-const FULLY_PACKAGE = process.env.FULLY_PACKAGE ?? 'de.ozerov.fully';
-const PRIME_PACKAGE =
-    process.env.PRIME_PACKAGE ?? 'com.amazon.amazonvideo.livingroom';
-const MOONLIGHT_PACKAGE = process.env.MOONLIGHT_PACKAGE ?? 'com.limelight';
+const FULLY_PACKAGE = 'de.ozerov.fully';
+const PRIME_PACKAGE = 'com.amazon.amazonvideo.livingroom';
+const MOONLIGHT_PACKAGE = 'com.limelight';
 // Apps natives du Shield pour les cast_* historiques (13/10/2026) : la fiche
 // s'ouvre dans l'app (deep-link JustWatch, comme Prime) au lieu du receiver
 // Cast — repli sur le cast quand le lien manque ou qu'ADB est absent.
@@ -399,12 +398,8 @@ function runAtv(target: string, expectedPkg?: string): Promise<string> {
 
 // ── Media helpers ─────────────────────────────────────────────────────────────
 
-const MEDIA_DIR = path.resolve(
-    process.cwd(),
-    process.env.MEDIA_DIR ?? 'assets/media',
-);
-const MEDIA_BASE_URL =
-    `http://${process.env.HOST}:${process.env.PORT}/media`.replace(/\/$/, '');
+const MEDIA_DIR = path.resolve(process.cwd(), 'assets/media');
+const MEDIA_BASE_URL = `${orchestratorLanUrl()}/media`;
 
 const IMAGE_EXT = /\.(jpg|jpeg|png|gif|webp|bmp|avif)$/i;
 const VIDEO_EXT = /\.(mp4|mkv|mov|avi|webm|m4v)$/i;

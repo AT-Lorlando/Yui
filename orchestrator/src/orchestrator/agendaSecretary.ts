@@ -622,7 +622,7 @@ const DEFAULT_TTL_MS = 30 * 60_000;
 // « pending » jusqu'à ~30 min (vécu le 07/09). Au-delà de cette borne, on
 // abandonne → le front affiche le repli brut, et on retente au prochain
 // rafraîchissement.
-const LLM_TIMEOUT_MS = Number(process.env.AGENDA_LLM_TIMEOUT_MS ?? 60_000);
+const LLM_TIMEOUT_MS = 60_000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
     return new Promise<T>((resolve, reject) => {

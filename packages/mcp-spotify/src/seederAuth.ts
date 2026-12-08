@@ -58,10 +58,7 @@ export interface SeederToken {
 }
 
 export function seederTokenFile(): string {
-    return (
-        process.env.LIBRESPOT_TOKEN_FILE ??
-        path.join(dataRoot(), 'shared', 'librespot', 'seeder-token.json')
-    );
+    return path.join(dataRoot(), 'shared', 'librespot', 'seeder-token.json');
 }
 
 const b64url = (buf: Buffer): string =>

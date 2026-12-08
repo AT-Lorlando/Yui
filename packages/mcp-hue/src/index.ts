@@ -181,7 +181,7 @@ async function applyGovee(
  * retombe sur une relecture avec TTL plutôt que de servir un état muet et
  * faux. `list_lights({refresh: true})` force une relecture complète.
  */
-const FALLBACK_TTL_MS = Number(process.env.HUE_STATE_TTL_MS ?? 3000);
+const FALLBACK_TTL_MS = 3000;
 let lastStateRefresh = 0;
 let refreshInFlight: Promise<void> | null = null;
 let events: HueEventStream | null = null;

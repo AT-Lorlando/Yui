@@ -11,6 +11,13 @@ dotenv.config({ path: '.env' });
 
 import { migrateDataLayout } from './orchestrator/dataMigration';
 import { initSettings, getSettings, applyToEnv } from './settings';
+import {
+    applyOrchestratorEnv,
+    importFromEnv,
+    loadIntegrations,
+    writeIntegrations,
+} from './orchestrator/integrations';
+import { INTEGRATIONS_CATALOG } from './orchestrator/configCatalog';
 
 // Relocate any flat data/ files into shared/ config/ state/ before anything
 // reads them (settings.json now lives in data/config/).
@@ -18,5 +25,26 @@ migrateDataLayout();
 
 initSettings();
 applyToEnv(getSettings());
+
+// Adresses d'appareils (data/config/integrations.json, page Intégrations du
+// Studio). Une valeur encore dans le .env y est recopiée une fois, puis le
+// fichier fait foi. Les clés « orchestrator » passent dans process.env AVANT
+// tout module qui les lit au chargement (env.ts, presence.ts) ; les serveurs
+// MCP en héritent à leur lancement.
+const integrations = loadIntegrations();
+const { map, imported } = importFromEnv(
+    integrations,
+    INTEGRATIONS_CATALOG,
+    process.env,
+);
+if (imported.length) {
+    writeIntegrations(map);
+    console.log(
+        `[integrations] importé du .env vers data/config/integrations.json : ${imported.join(
+            ', ',
+        )} — ces lignes du .env ne servent plus`,
+    );
+}
+applyOrchestratorEnv(map);
 
 export {};

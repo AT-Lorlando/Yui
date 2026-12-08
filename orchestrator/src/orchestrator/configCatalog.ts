@@ -47,59 +47,95 @@ export interface CatalogKey {
 }
 
 /**
- * Pseudo-serveur « orchestrator » : clés lues par l'orchestrateur lui-même
- * (routeur LLM, suivi de colis). Appliquées à process.env au boot et à
- * chaque sauvegarde — les consommateurs par requête les voient aussitôt.
+ * Pseudo-serveur « orchestrator » : clés lues par l'orchestrateur lui-même, ou
+ * par plusieurs processus. Appliquées à process.env au boot (bootstrap.ts,
+ * avant tout module) et à chaque sauvegarde ; les serveurs MCP en héritent
+ * à leur lancement.
  */
 export const ORCHESTRATOR_SERVER = 'orchestrator';
 
+const secret = (key: string, label: string): CatalogKey => ({
+    key,
+    label,
+    example: '',
+    secret: true,
+});
+
 /**
- * Per-server connection env vars the orchestrator reads. Non-secret keys are
- * editable via data/integrations.json; secret keys are informational (managed
- * in .env). Mirrors .env.example + each package's process.env usage.
+ * Adresses d'appareils et réglages de connexion, par serveur. Les clés non
+ * secrètes vivent dans data/config/integrations.json (page Intégrations du
+ * Studio ; une valeur encore dans le .env y est importée au démarrage, cf.
+ * `importFromEnv`). Les secrets restent dans le .env : listés pour mémoire.
  */
 export const INTEGRATIONS_CATALOG: Record<string, CatalogKey[]> = {
     [ORCHESTRATOR_SERVER]: [
-        {
-            key: 'ANTHROPIC_API_KEY',
-            label: 'Clé API Claude (profil claude / smartProfile)',
-            example: 'sk-ant-…',
-            secret: true,
-        },
-        {
-            key: 'DEEPSEEK_API_KEY',
-            label: 'Clé API DeepSeek (profil deepseek)',
-            example: 'sk-…',
-            secret: true,
-        },
-        {
-            key: 'LAPOSTE_API_KEY',
-            label: 'Clé La Poste Okapi (suivi Colissimo/Chronopost)',
-            example: '',
-            secret: true,
-        },
-    ],
-    'mcp-hue': [
         {
             key: 'HUE_BRIDGE_IP',
             label: 'IP du bridge Hue',
             example: '10.0.0.42',
         },
+        { key: 'NUKI_HOST', label: 'IP bridge Nuki', example: '10.0.0.7' },
+        { key: 'NUKI_PORT', label: 'Port bridge Nuki', example: '8080' },
         {
-            key: 'HUE_USERNAME',
-            label: 'Clé API bridge',
-            example: '',
-            secret: true,
+            key: 'PHONE_MAC',
+            label: 'MAC du téléphone (présence)',
+            example: 'AA:BB:CC:DD:EE:FF',
         },
+        {
+            key: 'PHONE_IP',
+            label: 'IP fixe du téléphone (optionnel)',
+            example: '10.0.0.150',
+        },
+        {
+            key: 'MIKROTIK_IP',
+            label: 'IP du routeur MikroTik (baux DHCP)',
+            example: '10.0.0.1',
+        },
+        { key: 'MIKROTIK_USER', label: 'Utilisateur MikroTik', example: 'yui' },
+        { key: 'HOME_LAT', label: 'Latitude du domicile', example: '48.85' },
+        { key: 'HOME_LNG', label: 'Longitude du domicile', example: '2.35' },
+        {
+            key: 'DELIVERIES_POSTAL_CODE',
+            label: 'Code postal (suivi de colis)',
+            example: '75001',
+        },
+        {
+            key: 'DASHBOARD_TODO_PROJECT',
+            label: 'Projet Yoji des todos du tableau de bord',
+            example: 'todos/Personal',
+        },
+        {
+            key: 'TV_CAST_INPUT',
+            label: 'Entrée TV du Shield / Chromecast',
+            example: 'HDMI1',
+        },
+        secret(
+            'LAPOSTE_API_KEY',
+            'Clé La Poste Okapi (suivi Colissimo/Chronopost)',
+        ),
+        secret('HUE_USERNAME', 'Clé API bridge Hue'),
+        secret('NUKI_TOKEN', 'Token bridge Nuki'),
+        secret('MIKROTIK_PASS', 'Mot de passe MikroTik'),
+    ],
+    'mcp-hue': [
         { key: 'GOVEE_IP', label: 'IP lampe Govee', example: '10.0.0.199' },
         { key: 'GOVEE_NAME', label: 'Nom Govee', example: 'Govee Ambiance' },
         { key: 'GOVEE_ROOM', label: 'Pièce Govee', example: 'Salon' },
-        { key: 'GOVEE_MODE', label: 'Mode Govee', example: 'ambiance' },
-    ],
-    'mcp-nuki': [
-        { key: 'NUKI_HOST', label: 'IP bridge Nuki', example: '10.0.0.7' },
-        { key: 'NUKI_PORT', label: 'Port bridge Nuki', example: '8080' },
-        { key: 'NUKI_TOKEN', label: 'Token bridge', example: '', secret: true },
+        {
+            key: 'GOVEE_MODE',
+            label: 'Mode Govee (light | ambiance)',
+            example: 'ambiance',
+        },
+        {
+            key: 'GOVEE_CHANNEL',
+            label: 'Canal Govee (rgb | cct)',
+            example: 'rgb',
+        },
+        {
+            key: 'GOVEE_DEVICES',
+            label: 'Plusieurs Govee (JSON, remplace les champs ci-dessus)',
+            example: '[{"ip":"10.0.0.199","name":"Govee Ambiance"}]',
+        },
     ],
     'mcp-spotify': [
         {
@@ -108,35 +144,33 @@ export const INTEGRATIONS_CATALOG: Record<string, CatalogKey[]> = {
             example: 'WiiM Ultra-65B6',
         },
         {
-            key: 'SPOTIFY_SEEDER_DEVICE',
-            label: 'Device seeder',
-            example: 'Chromecaste',
+            key: 'SPOTIFY_SEEDER_NAME',
+            label: 'Nom Connect du seeder librespot',
+            example: 'Yui Cast',
         },
         {
             key: 'BROADLINK_HOST',
             label: 'IP Broadlink (ampli)',
             example: '10.0.0.50',
         },
-        {
-            key: 'SPOTIFY_CLIENT_ID',
-            label: 'Client ID',
-            example: '',
-            secret: true,
-        },
-        {
-            key: 'SPOTIFY_CLIENT_SECRET',
-            label: 'Client secret',
-            example: '',
-            secret: true,
-        },
-        {
-            key: 'SPOTIFY_REFRESH_TOKEN',
-            label: 'Refresh token',
-            example: '',
-            secret: true,
-        },
+        secret('SPOTIFY_CLIENT_ID', 'Client ID Spotify'),
+        secret('SPOTIFY_CLIENT_SECRET', 'Client secret Spotify'),
+        secret('SPOTIFY_REFRESH_TOKEN', 'Refresh token Spotify'),
+    ],
+    'mcp-wiim': [
+        { key: 'WIIM_IP', label: 'IP enceinte WiiM', example: '10.0.0.134' },
     ],
     'mcp-chromecast': [
+        {
+            key: 'CHROMECAST_HOST',
+            label: 'IP Chromecast / Google TV',
+            example: '10.0.0.140',
+        },
+        {
+            key: 'ATV_ADB_HOST',
+            label: 'Shield en ADB réseau (ip:port)',
+            example: '10.0.0.190:5555',
+        },
         {
             key: 'SMARTTHINGS_TV_IP',
             label: 'IP TV Samsung',
@@ -147,27 +181,29 @@ export const INTEGRATIONS_CATALOG: Record<string, CatalogKey[]> = {
             label: 'MAC TV (WoL)',
             example: 'AA:BB:CC:DD:EE:FF',
         },
+        { key: 'FULLY_IP', label: 'IP de Fully Kiosk', example: '10.0.0.140' },
+        { key: 'FULLY_PORT', label: 'Port de Fully Kiosk', example: '2323' },
         {
-            key: 'CHROMECAST_HOST',
-            label: 'IP Chromecast salon',
-            example: '10.0.0.192',
+            key: 'DASHBOARD_URL',
+            label: 'URL du tableau de bord affiché par Fully',
+            example: 'http://10.0.0.101:3000/dashboard',
         },
+        secret('FULLY_PASSWORD', 'Mot de passe Fully'),
+        secret('TMDB_API_KEY', 'Clé TMDB (repli plateformes streaming)'),
+    ],
+    'mcp-smartthings': [
         {
-            key: 'TMDB_API_KEY',
-            label: 'Clé TMDB (repli plateformes streaming)',
+            key: 'SMARTTHINGS_DEVICE_ID',
+            label: 'Id SmartThings de la TV',
             example: '',
-            secret: true,
         },
+        secret('SMARTTHINGS_CLIENT_ID', 'Client ID SmartThings'),
+        secret('SMARTTHINGS_CLIENT_SECRET', 'Client secret SmartThings'),
     ],
     'mcp-somfy': [
         { key: 'TAHOMA_HOST', label: 'IP box Tahoma', example: '10.0.0.60' },
         { key: 'TAHOMA_PORT', label: 'Port Tahoma', example: '8443' },
-        {
-            key: 'TAHOMA_TOKEN',
-            label: 'Token Tahoma',
-            example: '',
-            secret: true,
-        },
+        secret('TAHOMA_TOKEN', 'Token Tahoma'),
     ],
     'mcp-weather': [
         { key: 'WEATHER_CITY', label: 'Ville', example: 'Paris' },
@@ -182,11 +218,11 @@ export const INTEGRATIONS_CATALOG: Record<string, CatalogKey[]> = {
         },
         { key: 'TUYA_DEVICE_ID', label: 'Device ID', example: '' },
         {
-            key: 'TUYA_LOCAL_KEY',
-            label: 'Clé locale',
-            example: '',
-            secret: true,
+            key: 'TUYA_VERSION',
+            label: 'Version du protocole Tuya',
+            example: '3.3',
         },
+        secret('TUYA_LOCAL_KEY', 'Clé locale Tuya'),
     ],
     'mcp-yoji': [
         {
@@ -195,38 +231,18 @@ export const INTEGRATIONS_CATALOG: Record<string, CatalogKey[]> = {
             example: 'http://localhost:3000/api/v1',
         },
         {
-            key: 'YOJI_API_KEY',
-            label: 'Clé API Yoji (optionnel)',
-            example: '',
-            secret: true,
+            key: 'YOJI_INSECURE_TLS',
+            label: 'Accepter un certificat auto-signé (true)',
+            example: 'false',
         },
+        secret('YOJI_API_KEY', 'Clé API Yoji'),
     ],
     'mcp-calendar': [
-        {
-            key: 'GOOGLE_CLIENT_ID',
-            label: 'Client ID Google',
-            example: '',
-            secret: true,
-        },
-        {
-            key: 'GOOGLE_REFRESH_TOKEN',
-            label: 'Refresh token',
-            example: '',
-            secret: true,
-        },
+        secret('GOOGLE_CLIENT_ID', 'Client ID Google'),
+        secret('GOOGLE_REFRESH_TOKEN', 'Refresh token Google'),
     ],
     'mcp-gmail': [
-        {
-            key: 'GOOGLE_CLIENT_ID',
-            label: 'Client ID Google',
-            example: '',
-            secret: true,
-        },
-        {
-            key: 'GOOGLE_REFRESH_TOKEN',
-            label: 'Refresh token',
-            example: '',
-            secret: true,
-        },
+        secret('GOOGLE_CLIENT_ID', 'Client ID Google'),
+        secret('GOOGLE_REFRESH_TOKEN', 'Refresh token Google'),
     ],
 };

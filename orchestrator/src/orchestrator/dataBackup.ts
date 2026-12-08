@@ -21,7 +21,7 @@ import { logActivity } from './activityLog';
  * - Best-effort : un échec logge et notifie le journal, ne casse rien.
  */
 
-const KEEP = Number(process.env.BACKUP_KEEP ?? 14);
+const KEEP = 14;
 const STALE_MS = 20 * 60 * 60_000;
 const CHECK_MS = 60 * 60_000;
 

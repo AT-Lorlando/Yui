@@ -67,7 +67,7 @@ const HISTORY_MAX = 10;
  */
 import { StreamCleaner, stripMarkdownForTts } from './streamClean';
 
-const STREAM_HOLD_CHARS = Number(process.env.STREAM_HOLD_CHARS ?? 48);
+const STREAM_HOLD_CHARS = 48;
 
 export class Orchestrator {
     private clients: Map<string, Client> = new Map();

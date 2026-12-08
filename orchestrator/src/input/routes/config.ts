@@ -401,13 +401,27 @@ export function configRoutes(
         res.json({
             servers: maskIntegrations(loadIntegrations()),
             catalog: INTEGRATIONS_CATALOG,
+            // Secrets : seulement leur PRÉSENCE dans le .env, jamais la valeur.
+            secretsSet: Object.fromEntries(
+                Object.values(INTEGRATIONS_CATALOG)
+                    .flat()
+                    .filter((k) => k.secret)
+                    .map((k) => [k.key, !!process.env[k.key]]),
+            ),
         });
     });
 
     r.put('/integrations', requireAuth, async (req: any, res: any) => {
         try {
             const patch = req.body?.servers ?? req.body ?? {};
-            const saved = saveIntegrations(patch);
+            const saved = saveIntegrations(patch, {
+                secretKeys: new Set(
+                    Object.values(INTEGRATIONS_CATALOG)
+                        .flat()
+                        .filter((k) => k.secret)
+                        .map((k) => k.key),
+                ),
+            });
             // Clés de l'orchestrateur : effectives tout de suite (routeur LLM,
             // providers colis lisent process.env par requête).
             applyOrchestratorEnv(saved);

@@ -36,7 +36,10 @@ export function applyIntegrations(
 }
 
 /** Returns a list of human-readable validation errors (empty = valid). */
-export function validateIntegrations(map: IntegrationsMap): string[] {
+export function validateIntegrations(
+    map: IntegrationsMap,
+    secretKeys: ReadonlySet<string> = new Set(),
+): string[] {
     const errors: string[] = [];
     if (!isPlainObject(map)) return ['integrations must be an object'];
 
@@ -48,6 +51,10 @@ export function validateIntegrations(map: IntegrationsMap): string[] {
         for (const [key, value] of Object.entries(entry)) {
             if (!ENV_KEY_RE.test(key))
                 errors.push(`"${server}.${key}" must be UPPER_SNAKE_CASE`);
+            else if (SENSITIVE_RE.test(key) || secretKeys.has(key))
+                errors.push(
+                    `${key} est un secret : il reste dans le .env du serveur`,
+                );
             if (typeof value !== 'string' && typeof value !== 'number')
                 errors.push(`"${server}.${key}" must be a string or number`);
         }
@@ -74,6 +81,32 @@ export function applyOrchestratorEnv(
         applied.push(key);
     }
     return applied;
+}
+
+/**
+ * Recopie dans la carte les clés NON secrètes du catalogue encore posées dans
+ * le .env (au boot) : integrations.json devient la source, la ligne du .env
+ * peut partir. Une clé déjà présente dans le fichier (même vide = effacée
+ * exprès) n'est jamais écrasée. Pur.
+ */
+export function importFromEnv(
+    map: IntegrationsMap,
+    catalog: Record<string, { key: string; secret?: boolean }[]>,
+    env: Record<string, string | undefined>,
+): { map: IntegrationsMap; imported: string[] } {
+    const next: IntegrationsMap = { ...map };
+    const imported: string[] = [];
+    for (const [server, keys] of Object.entries(catalog)) {
+        for (const { key, secret } of keys) {
+            if (secret || SENSITIVE_RE.test(key)) continue;
+            const value = env[key];
+            if (!value) continue;
+            if (next[server] && key in next[server]) continue;
+            next[server] = { ...(next[server] ?? {}), [key]: value };
+            imported.push(key);
+        }
+    }
+    return { map: imported.length ? next : map, imported };
 }
 
 /** Mask sensitive values (in case a token slipped in) for GET responses. */
@@ -122,9 +155,9 @@ function normalize(map: IntegrationsMap): IntegrationsMap {
  */
 export function saveIntegrations(
     patch: IntegrationsMap,
-    opts?: { dir?: string },
+    opts?: { dir?: string; secretKeys?: ReadonlySet<string> },
 ): IntegrationsMap {
-    const errors = validateIntegrations(patch);
+    const errors = validateIntegrations(patch, opts?.secretKeys);
     if (errors.length) throw new Error(errors.join('; '));
 
     const dir = opts?.dir ?? path.join(dataRoot(), 'config');
@@ -133,8 +166,19 @@ export function saveIntegrations(
     for (const [server, entry] of Object.entries(patch)) {
         next[server] = { ...(next[server] ?? {}), ...entry };
     }
-    const normalized = normalize(next);
+    return writeIntegrations(next, { dir });
+}
+
+/** Écrit la carte entière (tmp + rename) et la renvoie normalisée. */
+export function writeIntegrations(
+    map: IntegrationsMap,
+    opts?: { dir?: string },
+): IntegrationsMap {
+    const dir = opts?.dir ?? path.join(dataRoot(), 'config');
+    const normalized = normalize(map);
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(fileFor(dir), JSON.stringify(normalized, null, 2));
+    const file = fileFor(dir);
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(normalized, null, 2));
+    fs.renameSync(`${file}.tmp`, file);
     return normalized;
 }

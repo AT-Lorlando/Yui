@@ -1,4 +1,5 @@
 import express from 'express';
+import { orchestratorPort } from '@yui/shared';
 import * as bodyParser from 'body-parser';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -92,9 +93,7 @@ export class HttpSource implements InputSource {
         proactiveHandler?: ProactiveHandler,
         dashboardHandler?: DashboardHandler,
     ): Promise<void> {
-        const port = Number(
-            process.env.ORCHESTRATOR_PORT ?? process.env.PORT ?? 4000,
-        );
+        const port = Number(orchestratorPort());
         const app = express();
         // request_id : X-Request-Id posé par nginx (sinon généré), attaché à tous
         // les logs de la requête et renvoyé en en-tête de réponse.

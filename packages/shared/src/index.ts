@@ -11,6 +11,7 @@ export { EntityStore } from './EntityStore';
 export { GoogleAuth } from './GoogleAuth';
 export * from './dataPaths';
 export * from './wakeOnLan';
+export * from './serverUrl';
 export * from './smartThingsConfig';
 export * from './TvBackend';
 export { LocalTizenBackend } from './LocalTizenBackend';

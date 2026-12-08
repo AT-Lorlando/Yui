@@ -16,14 +16,14 @@ const MIN_TICK_MS = 800;
 // plus d'une, cf. écritures séquentielles) : assez pour qu'une commande
 // d'extinction qui suit atteigne le bridge en dernier, assez court pour être
 // imperceptible. Un bridge accroché ne bloque jamais l'appelant.
-const DRAIN_TIMEOUT_MS = Number(process.env.FLOATING_DRAIN_MS ?? 400);
+const DRAIN_TIMEOUT_MS = 400;
 
 // Durée de vie max d'une boucle flottante. Vécu (07/09) : l'ambiance de la
 // scène Musique a tourné 4 h 36 sans que personne ne touche aux lumières —
 // charge continue + logs noyés (21 Mo/jour) + l'agenda LLM du dashboard à la
 // traîne. Passé ce plafond, la boucle s'éteint d'elle-même (les lampes
 // gardent leur dernière couleur, rien ne s'éteint).
-const FLOATING_MAX_MS = Number(process.env.FLOATING_MAX_MIN ?? 240) * 60_000;
+const FLOATING_MAX_MS = 240 * 60_000;
 
 // Marge d'auto-écho SSE : un événement `light` du bridge qui suit de moins
 // que (transition du tick + cette marge) notre propre écriture sur la même
@@ -35,9 +35,7 @@ const FLOATING_MAX_MS = Number(process.env.FLOATING_MAX_MIN ?? 240) * 60_000;
 // pendant la boucle n'est pas détectable au timing — les signaux fiables sont
 // le off (on n'éteint jamais) et le grouped_light (on n'écrit jamais en
 // groupe), qui couvrent interrupteurs, app Hue pièce et molette.
-export const SELF_ECHO_MARGIN_MS = Number(
-    process.env.FLOATING_SELF_ECHO_MS ?? 1500,
-);
+export const SELF_ECHO_MARGIN_MS = 1500;
 
 /** Light-affecting tools whose invocation must cancel an active animation. */
 const LIGHT_TOOLS = new Set([

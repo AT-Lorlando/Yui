@@ -9,6 +9,7 @@ import {
     maskIntegrations,
     loadIntegrations,
     saveIntegrations,
+    importFromEnv,
     type IntegrationsMap,
 } from './integrations';
 import type { McpServerConfig } from './types';
@@ -96,6 +97,64 @@ function run(): void {
     );
 
     fs.rmSync(dir, { recursive: true, force: true });
+
+    // ── Les secrets ne passent jamais par le fichier (ils restent dans le .env)
+    assert.match(
+        validateIntegrations({ orchestrator: { LAPOSTE_API_KEY: 'x' } }).join(),
+        /\.env/,
+    );
+    assert.match(
+        validateIntegrations(
+            { orchestrator: { HUE_USERNAME: 'x' } },
+            new Set(['HUE_USERNAME']),
+        ).join(),
+        /\.env/,
+    );
+    assert.deepStrictEqual(
+        validateIntegrations({ 'mcp-wiim': { WIIM_IP: '10.0.0.134' } }),
+        [],
+    );
+
+    // ── importFromEnv : adresses du .env recopiées une fois dans le fichier ──
+    const catalog = {
+        orchestrator: [
+            { key: 'HUE_BRIDGE_IP', label: '', example: '' },
+            { key: 'LAPOSTE_API_KEY', label: '', example: '', secret: true },
+        ],
+        'mcp-wiim': [{ key: 'WIIM_IP', label: '', example: '' }],
+        'mcp-hue': [{ key: 'GOVEE_IP', label: '', example: '' }],
+    };
+    const env = {
+        HUE_BRIDGE_IP: '10.0.0.42',
+        LAPOSTE_API_KEY: 'secret-value',
+        WIIM_IP: '10.0.0.134',
+        GOVEE_IP: '',
+    };
+    const first = importFromEnv({}, catalog, env);
+    assert.deepStrictEqual(first.imported, ['HUE_BRIDGE_IP', 'WIIM_IP']);
+    assert.deepStrictEqual(first.map, {
+        orchestrator: { HUE_BRIDGE_IP: '10.0.0.42' },
+        'mcp-wiim': { WIIM_IP: '10.0.0.134' },
+    });
+    // Jamais un secret, jamais une valeur vide
+    assert.ok(!JSON.stringify(first.map).includes('secret-value'));
+    // Une valeur déjà dans le fichier gagne : rien n'est écrasé
+    const kept = importFromEnv(
+        { orchestrator: { HUE_BRIDGE_IP: '10.0.0.9' } },
+        catalog,
+        env,
+    );
+    assert.strictEqual(kept.map.orchestrator.HUE_BRIDGE_IP, '10.0.0.9');
+    assert.deepStrictEqual(kept.imported, ['WIIM_IP']);
+    // Une clé effacée exprès (« ») reste effacée
+    const cleared = importFromEnv(
+        { 'mcp-wiim': { WIIM_IP: '' } },
+        catalog,
+        env,
+    );
+    assert.strictEqual(cleared.map['mcp-wiim'].WIIM_IP, '');
+    // Rien à importer → même objet, rien à écrire
+    assert.deepStrictEqual(importFromEnv(first.map, catalog, env).imported, []);
 
     console.log('All integrations tests passed');
 }

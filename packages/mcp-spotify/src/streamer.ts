@@ -20,10 +20,7 @@ const STREAM_PORT = parseInt(process.env.SPOTIFY_STREAM_PORT || '7777', 10);
  * token et s'enregistre normalement.
  */
 export function seederCacheDir(): string {
-    return (
-        process.env.LIBRESPOT_CACHE ??
-        path.join(dataRoot(), 'shared', 'librespot')
-    );
+    return path.join(dataRoot(), 'shared', 'librespot');
 }
 
 export function hasSeederCredentials(): boolean {

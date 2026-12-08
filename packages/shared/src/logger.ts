@@ -313,13 +313,12 @@ if (MCP_SERVER) {
  *   - app-<date>.log      tout
  *   - error-<date>.log    erreurs seules
  *   - <sous-système>-<date>.log  (presence, proactive, …)
- * Rotation quotidienne, taille max `LOG_MAX_SIZE` (20m), rétention
- * `LOG_MAX_FILES` (14d).
+ * Rotation quotidienne, taille max 20m, rétention 14d.
  */
 const LOG_DIR = process.env.LOG_DIR;
 if (LOG_DIR) {
-    const maxSize = process.env.LOG_MAX_SIZE || '20m';
-    const maxFiles = process.env.LOG_MAX_FILES || '14d';
+    const maxSize = '20m';
+    const maxFiles = '14d';
 
     const rotate = (opts: {
         filename: string;

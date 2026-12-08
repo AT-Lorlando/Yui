@@ -34,12 +34,46 @@ function run(): void {
     }
 
     // ── integrations catalog: shape + secret flagging ─────────────────────────
-    const hue = INTEGRATIONS_CATALOG['mcp-hue'];
-    assert.ok(Array.isArray(hue) && hue.length > 0);
-    const bridge = hue.find((k) => k.key === 'HUE_BRIDGE_IP');
+    const where = (key: string) =>
+        Object.entries(INTEGRATIONS_CATALOG)
+            .filter(([, keys]) => keys.some((k) => k.key === key))
+            .map(([server]) => server);
+
+    // Une clé lue par l'orchestrateur (ou par plusieurs processus) vit sous
+    // « orchestrator » : appliquée à process.env au boot, héritée par les MCP.
+    for (const key of [
+        'HUE_BRIDGE_IP',
+        'NUKI_HOST',
+        'NUKI_PORT',
+        'PHONE_MAC',
+        'PHONE_IP',
+        'MIKROTIK_IP',
+        'HOME_LAT',
+        'HOME_LNG',
+        'DELIVERIES_POSTAL_CODE',
+        'TV_CAST_INPUT',
+    ])
+        assert.deepStrictEqual(where(key), ['orchestrator'], key);
+    const bridge = INTEGRATIONS_CATALOG.orchestrator.find(
+        (k) => k.key === 'HUE_BRIDGE_IP',
+    );
     assert.ok(bridge && bridge.example && bridge.secret !== true);
 
-    const nuki = INTEGRATIONS_CATALOG['mcp-nuki'];
+    // Adresses d'appareils lues par un seul serveur MCP
+    assert.deepStrictEqual(where('WIIM_IP'), ['mcp-wiim']);
+    assert.deepStrictEqual(where('ATV_ADB_HOST'), ['mcp-chromecast']);
+    assert.deepStrictEqual(where('SPOTIFY_SEEDER_NAME'), ['mcp-spotify']);
+    // L'ancien nom, que le code ne lit pas
+    assert.deepStrictEqual(where('SPOTIFY_SEEDER_DEVICE'), []);
+
+    // Hors secrets partagés (Google), une clé n'apparaît qu'une fois
+    const nonSecret = Object.values(INTEGRATIONS_CATALOG)
+        .flat()
+        .filter((k) => !k.secret)
+        .map((k) => k.key);
+    assert.strictEqual(new Set(nonSecret).size, nonSecret.length, 'doublon');
+
+    const nuki = INTEGRATIONS_CATALOG.orchestrator;
     const token = nuki.find((k) => k.key === 'NUKI_TOKEN');
     assert.ok(
         token && token.secret === true,
