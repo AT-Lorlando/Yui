@@ -43,6 +43,7 @@ import { promptRoutes } from './routes/prompts';
 import { configRoutes } from './routes/config';
 import { mailRoutes } from './routes/mail';
 import { miscRoutes } from './routes/misc';
+import { appUpdateRoutes } from './routes/appUpdate';
 
 import { generateTtsAudio } from './ttsClient';
 import { voiceRoutes } from './routes/voice';
@@ -205,6 +206,9 @@ export class HttpSource implements InputSource {
             }
             res.download(full, name);
         });
+        // Mises à jour de l'app Android (fiches APK + bundle web), publiques
+        // comme /downloads — voir routes/appUpdate.ts.
+        app.use('/', appUpdateRoutes(downloadDir));
 
         // ── Static voice-debug wakes ───────────────────────────────────────────
         // Served at /voice-debug/wakes/<file>.wav — recorded wake-word WAVs for
