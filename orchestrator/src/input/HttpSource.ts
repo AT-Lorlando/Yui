@@ -169,7 +169,7 @@ export class HttpSource implements InputSource {
         // comme /download/apk : pratique de sideload depuis n'importe quel
         // appareil du LAN.
         const downloadDir =
-            process.env.YUI_DOWNLOAD_DIR ?? '/share/yui_download';
+            process.env.YUI_DOWNLOAD_DIR || '/share/yui_download'; // vide = défaut
         app.get('/downloads', (_req: any, res: any) => {
             try {
                 const entries = fs
