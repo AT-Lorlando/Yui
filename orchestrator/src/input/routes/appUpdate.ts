@@ -3,156 +3,155 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 /**
- * Mises à jour de l'app Android (APK sideloadé).
+ * Mises à jour de l'app Android, au format du module partagé @kaji/app-update
+ * (`kaji-app-update release`, lancé par Koya, publie dans
+ * `YUI_DOWNLOAD_DIR/updates` : `latest.json` + l'APK + le zip de l'interface).
  *
- * `mobile/scripts/release-android.sh` (lancé par Koya) dépose dans
- * YUI_DOWNLOAD_DIR :
- *   - l'APK à la racine (`yui-AAAAMMJJ-HHMM.apk`, déjà servi par /downloads)
- *     et sa fiche `updates/apk.json` ;
- *   - le bundle web zippé `updates/yui-web-<version>.zip` et sa fiche
- *     `updates/web.json`.
- * Les deux fiches portent l'empreinte du natif (`nativeHash`) : l'app
- * n'applique un bundle web que s'il a été construit pour SON natif, et ne
- * propose l'APK que si le natif a changé.
+ *   GET /app/update/latest       → `{schema, web, apk}`, chaque entrée avec son `url`
+ *   GET /app/update/files/:file  → le zip ou l'APK
  *
- * Public, comme /downloads : l'app le lit avant même d'avoir un jeton valide.
+ * Publics, comme /downloads : Capgo télécharge le zip sans en-tête
+ * d'autorisation. Ne jamais les mettre derrière requireAuth.
+ *
+ * Même logique que `readLatest` / `resolveFile` de `@kaji/app-update/server`,
+ * réécrite ici parce que l'orchestrateur est compilé en CommonJS et que le
+ * module est ESM (et pour ne pas faire dépendre son build du dépôt privé).
  */
 
-export interface ApkRelease {
-    versionCode: number;
-    versionName: string;
-    file: string;
-    sha256: string;
-    size: number;
-    nativeHash: string;
-    builtAt: string;
-    url: string;
-}
-
-export interface WebRelease {
+export interface WebEntry {
     version: string;
+    native: string;
     file: string;
     sha256: string;
     size: number;
-    nativeHash: string;
     builtAt: string;
-    url: string;
+    url?: string;
 }
 
-export interface UpdateManifest {
-    apk: ApkRelease | null;
-    web: WebRelease | null;
+export interface ApkEntry extends WebEntry {
+    versionCode: number;
+    signer?: string;
+}
+
+export interface Latest {
+    schema: 1;
+    web: WebEntry | null;
+    apk: ApkEntry | null;
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
-const SAFE_FILE = /^[\w.-]{1,128}$/;
-const SAFE_TOKEN = /^[\w.-]{1,64}$/;
+const NATIVE = /^[0-9a-f]{16}$/;
+const SAFE_FILE = /^[\w.-]+$/;
+const WEB_VERSION = /^\d{8}-\d{4}(-\w+)?$/;
+const APK_VERSION = /^\d{8}-\d{4}$/;
+const TYPES: Record<string, string> = {
+    '.apk': 'application/vnd.android.package-archive',
+    '.zip': 'application/zip',
+};
 
-function str(v: unknown, re: RegExp): string | null {
-    return typeof v === 'string' && re.test(v) ? v : null;
+export function isSafeFile(name: unknown): name is string {
+    return (
+        typeof name === 'string' && SAFE_FILE.test(name) && !/^\.+$/.test(name)
+    );
 }
 
-/** Fiche APK validée, ou null si incomplète/illisible. */
-export function normalizeApk(raw: unknown): ApkRelease | null {
-    if (!raw || typeof raw !== 'object') return null;
-    const r = raw as Record<string, unknown>;
-    const file = str(r.file, SAFE_FILE);
-    const sha256 = str(r.sha256, SHA256);
-    const nativeHash = str(r.nativeHash, SAFE_TOKEN);
-    const versionName = str(r.versionName, SAFE_TOKEN);
-    const versionCode = r.versionCode;
-    if (
-        !file ||
-        !file.endsWith('.apk') ||
-        !sha256 ||
-        !nativeHash ||
-        !versionName ||
-        typeof versionCode !== 'number' ||
-        !Number.isInteger(versionCode) ||
-        versionCode < 1
-    )
-        return null;
-    return {
-        versionCode,
-        versionName,
-        file,
-        sha256,
-        size: typeof r.size === 'number' ? r.size : 0,
-        nativeHash,
-        builtAt: typeof r.builtAt === 'string' ? r.builtAt : '',
-        url: `/downloads/${file}`,
-    };
+function common(e: any): boolean {
+    return (
+        !!e &&
+        typeof e === 'object' &&
+        NATIVE.test(e.native) &&
+        isSafeFile(e.file) &&
+        SHA256.test(e.sha256) &&
+        Number.isInteger(e.size) &&
+        e.size > 0 &&
+        typeof e.builtAt === 'string'
+    );
 }
 
-/** Fiche du bundle web validée, ou null. */
-export function normalizeWeb(raw: unknown): WebRelease | null {
-    if (!raw || typeof raw !== 'object') return null;
-    const r = raw as Record<string, unknown>;
-    const file = str(r.file, SAFE_FILE);
-    const sha256 = str(r.sha256, SHA256);
-    const nativeHash = str(r.nativeHash, SAFE_TOKEN);
-    const version = str(r.version, SAFE_TOKEN);
-    if (!file || !file.endsWith('.zip') || !sha256 || !nativeHash || !version)
+export function parseWebEntry(e: any): WebEntry | null {
+    if (!common(e) || !WEB_VERSION.test(e.version) || !e.file.endsWith('.zip'))
         return null;
-    return {
+    const { version, native, file, sha256, size, builtAt } = e;
+    return { version, native, file, sha256, size, builtAt };
+}
+
+export function parseApkEntry(e: any): ApkEntry | null {
+    if (!common(e) || !APK_VERSION.test(e.version) || !e.file.endsWith('.apk'))
+        return null;
+    if (!Number.isInteger(e.versionCode) || e.versionCode <= 0) return null;
+    const { version, versionCode, native, file, sha256, size, builtAt } = e;
+    const out: ApkEntry = {
         version,
+        versionCode,
+        native,
         file,
         sha256,
-        size: typeof r.size === 'number' ? r.size : 0,
-        nativeHash,
-        builtAt: typeof r.builtAt === 'string' ? r.builtAt : '',
-        url: `/app/update/files/${file}`,
+        size,
+        builtAt,
     };
-}
-
-function readJson(file: string): unknown {
-    try {
-        return JSON.parse(fs.readFileSync(file, 'utf8'));
-    } catch {
-        return null;
-    }
+    if (SHA256.test(e.signer ?? '')) out.signer = e.signer;
+    return out;
 }
 
 /**
- * Lit les deux fiches. Une fiche dont le fichier a disparu est ignorée
- * (mieux vaut « rien de neuf » qu'un téléchargement en 404).
+ * Ce que l'app reçoit : entrées invalides ou dont le fichier manque retirées
+ * (mieux vaut « rien de neuf » qu'un téléchargement en 404). Ne lève jamais.
  */
-export function readUpdateManifest(downloadDir: string): UpdateManifest {
-    const updatesDir = path.join(downloadDir, 'updates');
-    const exists = (f: string) => {
-        try {
-            return fs.statSync(f).isFile();
-        } catch {
-            return false;
-        }
+export function readLatest(dir: string, filesBase: string): Latest {
+    let raw: any = null;
+    try {
+        raw = JSON.parse(
+            fs.readFileSync(path.join(dir, 'latest.json'), 'utf8'),
+        );
+    } catch {
+        // absent ou illisible
+    }
+    const ok = raw && typeof raw === 'object' && (raw.schema ?? 1) === 1;
+    const base = filesBase.replace(/\/+$/, '');
+    const withUrl = <T extends WebEntry>(e: T | null): T | null =>
+        e && fs.existsSync(path.join(dir, e.file))
+            ? { ...e, url: `${base}/${e.file}` }
+            : null;
+    return {
+        schema: 1,
+        web: ok ? withUrl(parseWebEntry(raw.web)) : null,
+        apk: ok ? withUrl(parseApkEntry(raw.apk)) : null,
     };
-    let apk = normalizeApk(readJson(path.join(updatesDir, 'apk.json')));
-    if (apk && !exists(path.join(downloadDir, apk.file))) apk = null;
-    let web = normalizeWeb(readJson(path.join(updatesDir, 'web.json')));
-    if (web && !exists(path.join(updatesDir, web.file))) web = null;
-    return { apk, web };
+}
+
+/** Chemin et type d'un fichier téléchargeable, ou null. */
+export function resolveFile(
+    dir: string,
+    name: string,
+): { path: string; contentType: string } | null {
+    if (!isSafeFile(name)) return null;
+    const contentType = TYPES[path.extname(name)];
+    if (!contentType) return null;
+    const full = path.join(dir, name);
+    try {
+        if (!fs.statSync(full).isFile()) return null;
+    } catch {
+        return null;
+    }
+    return { path: full, contentType };
 }
 
 export function appUpdateRoutes(downloadDir: string): express.Router {
     const r = express.Router();
+    const dir = path.join(downloadDir, 'updates');
 
-    r.get('/app/update', (_req: any, res: any) => {
+    r.get('/app/update/latest', (_req: any, res: any) => {
         res.set('Cache-Control', 'no-store');
-        res.json(readUpdateManifest(downloadDir));
+        res.json(readLatest(dir, '/app/update/files'));
     });
 
     r.get('/app/update/files/:file', (req: any, res: any) => {
-        // basename + liste blanche : impossible de sortir de updates/.
-        const name = path.basename(String(req.params.file));
-        if (!SAFE_FILE.test(name) || !name.endsWith('.zip'))
-            return res.status(404).json({ error: 'introuvable' });
-        const full = path.join(downloadDir, 'updates', name);
-        try {
-            if (!fs.statSync(full).isFile()) throw new Error('not a file');
-        } catch {
-            return res.status(404).json({ error: `"${name}" introuvable` });
-        }
-        res.download(full, name);
+        const f = resolveFile(dir, String(req.params.file));
+        if (!f) return res.status(404).json({ error: 'introuvable' });
+        res.set('Content-Type', f.contentType);
+        // nommé par version : jamais réécrit
+        res.set('Cache-Control', 'public, max-age=31536000, immutable');
+        res.sendFile(f.path);
     });
 
     return r;
