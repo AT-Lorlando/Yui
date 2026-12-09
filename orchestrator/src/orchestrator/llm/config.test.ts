@@ -4,6 +4,7 @@ import {
     normalizeLlmConfig,
     providerFor,
     thinkingBody,
+    withoutUnsupported,
     LlmConfigError,
 } from './config';
 
@@ -148,6 +149,31 @@ function run(): void {
     );
     assert.deepStrictEqual(m5.features, { chat: 'deepseek' });
     assert.strictEqual(m5.defaultProvider, 'local');
+
+    // temperature : coupée d'office chez Anthropic (Claude 4.7+ la refuse), gardée ailleurs
+    const nt = normalizeLlmConfig({ providers: [local, cloud] });
+    assert.strictEqual(nt.providers[0].noTemperature, false);
+    assert.strictEqual(nt.providers[1].noTemperature, true);
+    const forced = normalizeLlmConfig({
+        providers: [
+            { ...local, noTemperature: true },
+            { ...cloud, noTemperature: false },
+        ],
+    });
+    assert.strictEqual(forced.providers[0].noTemperature, true);
+    assert.strictEqual(forced.providers[1].noTemperature, false);
+    const body = { model: 'm', temperature: 0, top_p: 0.9, max_tokens: 20 };
+    assert.deepStrictEqual(withoutUnsupported(body, nt.providers[1]), {
+        model: 'm',
+        max_tokens: 20,
+    });
+    assert.strictEqual(withoutUnsupported(body, nt.providers[0]), body);
+
+    // Préréglage Claude : Sonnet 5.5
+    const m6 = migrateLegacy({}, { ANTHROPIC_API_KEY: 'k' });
+    const claude = m6.providers.find((p) => p.id === 'claude');
+    assert.strictEqual(claude?.model, 'claude-sonnet-5-5');
+    assert.strictEqual(claude?.noTemperature, true);
 
     console.log('llm/config tests OK');
 }

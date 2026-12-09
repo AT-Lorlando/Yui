@@ -27,6 +27,12 @@ export interface LlmProvider {
     thinkingToggle: boolean;
     /** Fenêtre de contexte du modèle, en tokens. */
     contextTokens: number;
+    /**
+     * Ne jamais envoyer `temperature`/`top_p` : Claude 4.7+ (endpoint
+     * compatible OpenAI d'Anthropic) répond 400 à toute valeur non par défaut.
+     * Absent = vrai pour api.anthropic.com, faux sinon.
+     */
+    noTemperature: boolean;
 }
 
 export const LLM_FEATURES = [
@@ -184,7 +190,32 @@ export function normalizeProvider(raw: unknown): LlmProvider {
         apiKeyEnv,
         thinkingToggle: raw.thinkingToggle === true,
         contextTokens: ctx,
+        noTemperature:
+            typeof raw.noTemperature === 'boolean'
+                ? raw.noTemperature
+                : isAnthropicHost(url),
     };
+}
+
+function isAnthropicHost(url: URL): boolean {
+    return url.hostname === 'api.anthropic.com';
+}
+
+const SAMPLING_PARAMS = ['temperature', 'top_p'] as const;
+
+/**
+ * Corps de requête sans les paramètres que le fournisseur refuse. Renvoie le
+ * même objet quand il n'y a rien à retirer.
+ */
+export function withoutUnsupported<T extends Record<string, unknown>>(
+    body: T,
+    provider: Pick<LlmProvider, 'noTemperature'>,
+): T {
+    if (!provider.noTemperature) return body;
+    if (!SAMPLING_PARAMS.some((k) => k in body)) return body;
+    const out: Record<string, unknown> = { ...body };
+    for (const k of SAMPLING_PARAMS) delete out[k];
+    return out as T;
 }
 
 /** Valide une config complète (corps de `PUT /llm`). */
@@ -275,16 +306,18 @@ const PRESETS: Record<
         apiKeyEnv: 'DEEPSEEK_API_KEY',
         thinkingToggle: false,
         contextTokens: 65_536,
+        noTemperature: false,
     },
     claude: {
         id: 'claude',
         name: 'Claude',
         baseUrl: 'https://api.anthropic.com/v1',
-        model: 'claude-sonnet-5',
+        model: 'claude-sonnet-5-5',
         modelEnv: 'CLAUDE_MODEL',
         apiKeyEnv: 'ANTHROPIC_API_KEY',
         thinkingToggle: false,
         contextTokens: 200_000,
+        noTemperature: true,
     },
 };
 
@@ -320,6 +353,7 @@ export function migrateLegacy(legacy: unknown, env: Env): LlmConfig {
             apiKeyEnv: localKeyEnv(env),
             thinkingToggle: isLocalUrl(baseUrl),
             contextTokens: ctx,
+            noTemperature: /api\.anthropic\.com/.test(baseUrl),
         },
     ];
     const fastUrl = pick('fastBaseUrl', 'LLM_FAST_BASE_URL');
@@ -333,6 +367,7 @@ export function migrateLegacy(legacy: unknown, env: Env): LlmConfig {
             apiKeyEnv: localKeyEnv(env),
             thinkingToggle: true,
             contextTokens: ctx,
+            noTemperature: false,
         });
     }
     // Les presets cloud n'apparaissent que si leur clé est posée.

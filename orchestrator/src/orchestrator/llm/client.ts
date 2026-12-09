@@ -8,6 +8,7 @@ import Logger from '../../logger';
 import {
     providerFor,
     thinkingBody,
+    withoutUnsupported,
     type LlmConfig,
     type LlmFeature,
     type LlmProvider,
@@ -34,11 +35,59 @@ export function providerKey(p: LlmProvider): string | null {
     return process.env[p.apiKeyEnv] || null;
 }
 
+/**
+ * fetch qui retire du corps JSON les paramètres refusés par le fournisseur
+ * (`noTemperature`) : tous les appelants envoient `temperature: 0`, c'est ici
+ * qu'on l'enlève, une fois pour toutes.
+ */
+type SdkFetch = NonNullable<
+    NonNullable<ConstructorParameters<typeof OpenAI>[0]>['fetch']
+>;
+
+function filteringFetch(p: LlmProvider): SdkFetch {
+    return (url, init) => {
+        let body = init?.body;
+        let headers = init?.headers as Record<string, string> | undefined;
+        if (typeof body === 'string') {
+            try {
+                const parsed = JSON.parse(body) as Record<string, unknown>;
+                const cleaned = withoutUnsupported(parsed, p);
+                if (cleaned !== parsed) {
+                    body = JSON.stringify(cleaned);
+                    // Le SDK a calculé content-length sur l'ancien corps.
+                    if (headers && typeof headers === 'object')
+                        headers = Object.fromEntries(
+                            Object.entries(headers).filter(
+                                ([k]) => k.toLowerCase() !== 'content-length',
+                            ),
+                        );
+                }
+            } catch {
+                // corps non JSON : laissé tel quel
+            }
+        }
+        return fetch(
+            url as string,
+            {
+                ...init,
+                headers,
+                body,
+            } as RequestInit,
+        ) as unknown as ReturnType<SdkFetch>;
+    };
+}
+
 function clientFor(p: LlmProvider, apiKey: string): OpenAI {
-    const k = `${p.baseUrl}|${p.apiKeyEnv ?? ''}|${apiKey.slice(-6)}`;
+    const k = `${p.baseUrl}|${p.apiKeyEnv ?? ''}|${apiKey.slice(-6)}|${
+        p.noTemperature ? 'nt' : ''
+    }`;
     let c = clientCache.get(k);
     if (!c) {
-        c = new OpenAI({ apiKey, baseURL: p.baseUrl });
+        c = new OpenAI({
+            apiKey,
+            baseURL: p.baseUrl,
+            ...(p.noTemperature ? { fetch: filteringFetch(p) } : {}),
+        });
         clientCache.set(k, c);
     }
     return c;
