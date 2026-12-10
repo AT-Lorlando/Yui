@@ -136,17 +136,32 @@ export function resolveFile(
     return { path: full, contentType };
 }
 
+/** Dossier où Koya publie les artefacts de Yui (dépôt d'artefacts, KOYA_APK_DIR). */
+export const KOYA_APK_DIR = '/data/koya-artifacts/apk/yui';
+
+/**
+ * Dossier servi : celui de Koya dès qu'il contient une publication, sinon
+ * l'ancien `<downloadDir>/updates`. YUI_UPDATES_DIR force un dossier.
+ * Transition : les apps qui interrogent encore cette route reçoivent ainsi
+ * l'interface qui les fait basculer sur le manifeste de Koya.
+ */
+export function updatesDir(downloadDir: string): string {
+    if (process.env.YUI_UPDATES_DIR) return process.env.YUI_UPDATES_DIR;
+    if (fs.existsSync(path.join(KOYA_APK_DIR, 'latest.json')))
+        return KOYA_APK_DIR;
+    return path.join(downloadDir, 'updates');
+}
+
 export function appUpdateRoutes(downloadDir: string): express.Router {
     const r = express.Router();
-    const dir = path.join(downloadDir, 'updates');
 
     r.get('/app/update/latest', (_req: any, res: any) => {
         res.set('Cache-Control', 'no-store');
-        res.json(readLatest(dir, '/app/update/files'));
+        res.json(readLatest(updatesDir(downloadDir), '/app/update/files'));
     });
 
     r.get('/app/update/files/:file', (req: any, res: any) => {
-        const f = resolveFile(dir, String(req.params.file));
+        const f = resolveFile(updatesDir(downloadDir), String(req.params.file));
         if (!f) return res.status(404).json({ error: 'introuvable' });
         res.set('Content-Type', f.contentType);
         // nommé par version : jamais réécrit
