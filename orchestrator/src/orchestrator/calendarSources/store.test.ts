@@ -220,6 +220,38 @@ assert.deepStrictEqual(
     ['recent'],
 );
 
+// Noms affichés : persistés, oubliés 7 j après leur date, invalide conservé tel quel
+store.mutateSourcesConfig(
+    google2,
+    (cfg: { names?: Array<Record<string, unknown>> }) => {
+        cfg.names = [
+            { id: 'en-old', keys: ['k1'], date: '2026-11-10', title: 'Vieux' },
+            {
+                id: 'en-new',
+                keys: ['k2'],
+                date: '2026-12-01',
+                title: 'Afterwork',
+            },
+        ];
+    },
+);
+const withNames = store.readSourcesConfig(google2, '2026-11-28');
+assert.deepStrictEqual(
+    withNames.config.names.map((n: { id: string; title: string }) => [
+        n.id,
+        n.title,
+    ]),
+    [['en-new', 'Afterwork']],
+);
+{
+    const rawN = JSON.parse(fs.readFileSync(file, 'utf8'));
+    rawN.names.push({ id: 'casse', keys: [], date: 'x', title: '' });
+    fs.writeFileSync(file, JSON.stringify(rawN));
+    store.mutateSourcesConfig(google2, () => undefined);
+    const again = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.ok(again.names.some((n: { id: string }) => n.id === 'casse'));
+}
+
 // Entrée de source invalide : ignorée à la lecture, jamais réécrite
 const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
 raw.sources.push({ id: 'cassee', kind: 'ics', name: 'Cassée', url: 'ftp://x' });

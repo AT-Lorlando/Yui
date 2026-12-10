@@ -28,3 +28,21 @@ export function instanceId(): string {
     fs.renameSync(tmp, f);
     return id;
 }
+
+/** Ids que cette instance a portés avant `YUI_INSTANCE` : l'id tiré au hasard
+ *  reste dans instance-id.json. Ses événements sont les NÔTRES (sinon ils
+ *  restent orphelins dans Google, en double, sans personne pour les retirer).
+ *  Fichier absent, illisible ou même id → aucun. */
+export function legacyInstanceIds(): string[] {
+    const env = process.env.YUI_INSTANCE?.trim();
+    if (!env) return [];
+    try {
+        const raw = JSON.parse(
+            fs.readFileSync(dataPath('instance-id.json'), 'utf8'),
+        ) as { id?: unknown };
+        const id = typeof raw?.id === 'string' ? raw.id.trim() : '';
+        return id && id !== env ? [id] : [];
+    } catch {
+        return [];
+    }
+}

@@ -9,7 +9,7 @@ process.env.YUI_DATA_DIR = tmp;
 delete process.env.YUI_INSTANCE;
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { instanceId } = require('./instance');
+const { instanceId, legacyInstanceIds } = require('./instance');
 const file = path.join(tmp, 'state', 'instance-id.json');
 
 // Sans env : tiré au hasard, persisté, stable
@@ -30,7 +30,11 @@ process.env.YUI_INSTANCE = ' prod ';
 assert.strictEqual(instanceId(), 'prod');
 process.env.YUI_DATA_DIR = tmp;
 assert.strictEqual(instanceId(), 'prod');
+assert.deepStrictEqual(legacyInstanceIds(), [a]);
+process.env.YUI_INSTANCE = a;
+assert.deepStrictEqual(legacyInstanceIds(), []);
 delete process.env.YUI_INSTANCE;
+assert.deepStrictEqual(legacyInstanceIds(), []);
 assert.strictEqual(instanceId(), a);
 
 // Fichier corrompu : jamais remplacé en silence (un nouvel id orphelinerait
@@ -38,6 +42,9 @@ assert.strictEqual(instanceId(), a);
 fs.writeFileSync(file, '{cassé');
 assert.throws(() => instanceId());
 assert.strictEqual(fs.readFileSync(file, 'utf8'), '{cassé');
+process.env.YUI_INSTANCE = 'prod';
+assert.deepStrictEqual(legacyInstanceIds(), []);
+delete process.env.YUI_INSTANCE;
 
 fs.rmSync(tmp, { recursive: true, force: true });
 fs.rmSync(tmp2, { recursive: true, force: true });

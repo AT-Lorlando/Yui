@@ -154,6 +154,47 @@ async function main() {
         assert.ok(st.at);
     }
 
+    // 2b. Ancien id de cette instance (avant YUI_INSTANCE) : ses doublons
+    //     sont retirés, le nôtre gardé ; une autre instance n'est pas touchée.
+    {
+        const ev = (id: string, date: string, inst: string) => ({
+            id,
+            calendarId: 'primary',
+            title: 'Facture',
+            date,
+            allDay: true,
+            start: null,
+            durationMin: null,
+            yuiRule: 'facture',
+            yuiDate: date,
+            yuiInstance: inst,
+        });
+        const events = [
+            ev('legacy-nov', '2026-11-30', 'ancien'),
+            ev('mine-nov', '2026-11-30', 'me'),
+            ev('legacy-dec', '2026-12-31', 'ancien'),
+            ev('other-dec', '2026-12-31', 'dev'),
+        ];
+        const { calls, callTool } = fakeTool({ events });
+        const s = new CalendarRulesSync({
+            callTool,
+            now,
+            readRules: () => [allDayRule],
+            legacyIds: () => ['ancien'],
+        });
+        const st = await s.runOnce();
+        assert.strictEqual(st.ok, true);
+        const deleted = calls
+            .filter((c) => c.name === 'delete_event')
+            .map((c) => c.args.eventId);
+        assert.deepStrictEqual(deleted, ['legacy-nov']);
+        // 31/12 : l'ancien est adopté tel quel, rien recréé.
+        assert.strictEqual(
+            calls.filter((c) => c.name === 'create_event').length,
+            0,
+        );
+    }
+
     // 3. Minuté 23:30 + 60 min → fin le lendemain 00:30
     {
         const { calls, callTool } = fakeTool({});

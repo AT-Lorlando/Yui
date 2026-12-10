@@ -12,7 +12,10 @@
 import { createHash } from 'crypto';
 import Logger from '../../logger';
 import type { AgendaEvent, CallTool } from '../agendaSecretary';
-import { instanceId as defaultInstanceId } from '../calendarRules/instance';
+import {
+    instanceId as defaultInstanceId,
+    legacyInstanceIds,
+} from '../calendarRules/instance';
 import { addDays, localYmd } from '../schedule/dayPlan';
 import {
     readCache,
@@ -85,6 +88,7 @@ export class CalendarSourcesService implements UnifiedAgendaProvider {
     private readonly now: () => Date;
     private readonly fetchImpl: typeof fetch | undefined;
     private readonly instanceIdFn: () => string | null;
+    private readonly legacyIdsFn: () => string[];
 
     private cfg: SourcesConfig = EMPTY_CONFIG;
     /** Config connue : fichier écrit, ou semis calculé sur une vraie liste Google. */
@@ -121,7 +125,9 @@ export class CalendarSourcesService implements UnifiedAgendaProvider {
         now?: () => Date;
         fetch?: typeof fetch;
         instanceId?: () => string | null;
+        legacyIds?: () => string[];
     }) {
+        this.legacyIdsFn = deps.legacyIds ?? legacyInstanceIds;
         this.callTool = deps.callTool;
         this.now = deps.now ?? (() => new Date());
         this.fetchImpl = deps.fetch;
@@ -533,6 +539,7 @@ export class CalendarSourcesService implements UnifiedAgendaProvider {
             this.instanceIdFn(),
             from,
             to,
+            this.legacyIdsFn(),
         );
         if (this.memo.size >= 8) this.memo.clear();
         this.memo.set(k, v);
@@ -587,7 +594,14 @@ export class CalendarSourcesService implements UnifiedAgendaProvider {
             }
         }
         return {
-            events: buildView(this.cfg, map, this.instanceIdFn(), from, to),
+            events: buildView(
+                this.cfg,
+                map,
+                this.instanceIdFn(),
+                from,
+                to,
+                this.legacyIdsFn(),
+            ),
             partial,
         };
     }

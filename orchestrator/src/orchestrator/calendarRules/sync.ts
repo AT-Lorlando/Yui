@@ -18,7 +18,7 @@ import {
     ReconcilePlan,
     TaggedEvent,
 } from './reconcile';
-import { instanceId as defaultInstanceId } from './instance';
+import { instanceId as defaultInstanceId, legacyInstanceIds } from './instance';
 import { readRuleSet } from './store';
 
 /** Règles valides + ids des entrées invalides du fichier (événements gelés). */
@@ -158,6 +158,7 @@ export class CalendarRulesSync {
     private readonly now: () => Date;
     private readonly readRules: () => CalendarRule[] | RuleSet;
     private readonly instanceId: () => string;
+    private readonly legacyIds: () => string[];
     private chain: Promise<unknown> = Promise.resolve();
     private inFlight = 0;
     private dirty = false;
@@ -169,11 +170,13 @@ export class CalendarRulesSync {
         now?: () => Date;
         readRules?: () => CalendarRule[] | RuleSet;
         instanceId?: () => string;
+        legacyIds?: () => string[];
     }) {
         this.callTool = deps.callTool;
         this.now = deps.now ?? (() => new Date());
         this.readRules = deps.readRules ?? readRuleSet;
         this.instanceId = deps.instanceId ?? defaultInstanceId;
+        this.legacyIds = deps.legacyIds ?? legacyInstanceIds;
         this.last = readStatus();
     }
 
@@ -275,9 +278,16 @@ export class CalendarRulesSync {
             scanned = sc as string[];
             // Seuls NOS événements : ceux d'une autre instance (dev/prod sur le
             // même compte) ou sans instance ne sont ni touchés ni comptés.
-            existing = (res.events as TaggedEvent[]).filter(
-                (e) => e.yuiInstance === me,
-            );
+            // Nos anciens ids (avant YUI_INSTANCE) comptent comme nous : leurs
+            // doublons sont retirés. Les nôtres d'abord, gardés en priorité.
+            const mine = new Set([me, ...this.legacyIds()]);
+            existing = (res.events as TaggedEvent[])
+                .filter((e) => !!e.yuiInstance && mine.has(e.yuiInstance))
+                .sort(
+                    (a, b) =>
+                        Number(b.yuiInstance === me) -
+                        Number(a.yuiInstance === me),
+                );
             const pid = (res as { primaryId?: unknown }).primaryId;
             if (typeof pid === 'string' && pid) primaryId = pid;
         } catch (e) {

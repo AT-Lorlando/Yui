@@ -109,6 +109,12 @@ export const INTEGRATIONS_CATALOG: Record<string, CatalogKey[]> = {
             label: 'Entrée TV du Shield / Chromecast',
             example: 'HDMI1',
         },
+        {
+            key: 'TECHO_API_URL',
+            label: "URL de l'API Techō (échéances des post-its)",
+            example: 'http://127.0.0.1:10401/v1',
+        },
+        secret('TECHO_API_TOKEN', 'Jeton Techō du client yui'),
         secret(
             'LAPOSTE_API_KEY',
             'Clé La Poste Okapi (suivi Colissimo/Chronopost)',

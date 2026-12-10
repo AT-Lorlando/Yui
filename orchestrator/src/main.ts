@@ -42,6 +42,7 @@ import {
     setCalendarSourcesService,
 } from './orchestrator/calendarSources/service';
 import { setCalendarSources } from './orchestrator/calendarSources/registry';
+import { setLlmAgendaReader } from './orchestrator/calendarSources/llmAgenda';
 import { desiredFor } from './orchestrator/calendarSources/unified';
 import {
     setUnifiedWriter,
@@ -385,6 +386,11 @@ async function main() {
     calendarSources.start();
     setCalendarSources(calendarSources);
     setCalendarSourcesService(calendarSources);
+    // Outils agenda du LLM servis depuis la vue unifiée dès qu'elle est prête.
+    setLlmAgendaReader(
+        (from, days) => buildAgenda(toolsCallTool(toolsHandler), from, days),
+        () => calendarSources.ready(),
+    );
 
     // « Unifié » : recopie de la vue dans Google (prod seulement, unified.enabled)
     const unifiedWriter = new UnifiedWriter({

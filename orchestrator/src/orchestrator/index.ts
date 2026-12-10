@@ -19,6 +19,7 @@ import {
 } from './storyArchive';
 import { ConversationManager, ConversationState } from './conversations';
 import { resolveGroups, filterToolsForOrder } from './serverGroups';
+import { LLM_AGENDA_TOOLS, llmAgendaCall } from './calendarSources/llmAgenda';
 import {
     getVirtualTools,
     handleVirtualTool,
@@ -249,6 +250,29 @@ export class Orchestrator {
 
     // ── MCP tool execution ───────────────────────────────────────────────────
 
+    /** get_today / get_week / get_schedule depuis la vue unifiée quand elle est
+     *  prête (Outlook, noms affichés, trains regroupés) ; null → MCP. */
+    private async agendaToolResult(
+        toolCall: OpenAI.Chat.ChatCompletionMessageToolCall,
+    ): Promise<ToolCallResult | null> {
+        const name = toolCall.function.name;
+        if (!LLM_AGENDA_TOOLS.has(name)) return null;
+        try {
+            const args = JSON.parse(toolCall.function.arguments || '{}');
+            const res = await llmAgendaCall(name, args ?? {});
+            if (!res) return null;
+            Logger.info(`Calling tool: ${name} (vue unifiée)`);
+            return { id: toolCall.id, content: JSON.stringify(res) };
+        } catch (e) {
+            Logger.warn(
+                `[agenda] ${name} depuis la vue unifiée : ${
+                    (e as Error).message
+                } — repli mcp-calendar`,
+            );
+            return null;
+        }
+    }
+
     private async executeToolCall(
         toolCall: OpenAI.Chat.ChatCompletionMessageToolCall,
     ): Promise<ToolCallResult> {
@@ -364,12 +388,15 @@ export class Orchestrator {
 
         const toolResults = await Promise.all(
             toolCalls.map(async (toolCall) => {
-                const virtualResult = await handleVirtualTool(
-                    toolCall,
-                    sceneRunner,
-                    outputChannel,
-                    (tool, args) => this.callTool(tool, args),
-                );
+                const agendaResult = await this.agendaToolResult(toolCall);
+                const virtualResult =
+                    agendaResult ??
+                    (await handleVirtualTool(
+                        toolCall,
+                        sceneRunner,
+                        outputChannel,
+                        (tool, args) => this.callTool(tool, args),
+                    ));
                 const result =
                     virtualResult ?? (await this.executeToolCall(toolCall));
                 const args = JSON.parse(

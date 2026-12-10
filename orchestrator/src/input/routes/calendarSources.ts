@@ -15,6 +15,7 @@ import {
     normalizeRename,
     normalizeSource,
     normalizeUnmerge,
+    normalizeEventName,
     sameGoogleCalendar,
     SourcesConfig,
 } from '../../orchestrator/calendarSources/model';
@@ -360,6 +361,50 @@ export function calendarSourcesRoutes(
             }
         },
     );
+
+    // ── Nom affiché d'un événement ────────────────────────────────────────────
+
+    r.post('/calendar/names', requireAuth, async (req: any, res: any) => {
+        const svc = svcOr503(res);
+        if (!svc) return;
+        try {
+            const name = await mutate(svc, (cfg) => {
+                const b = req.body ?? {};
+                const n = normalizeEventName({
+                    keys: b.keys,
+                    date: b.date,
+                    title: b.title,
+                });
+                // Un événement n'a qu'un nom : celui qui partage une clé est remplacé.
+                const keys = new Set(n.keys);
+                cfg.names = (cfg.names ?? []).filter(
+                    (x) => !x.keys.some((k) => keys.has(k)),
+                );
+                cfg.names.push(n);
+                return n;
+            });
+            res.status(201).json({ name });
+        } catch (e) {
+            fail(res, e);
+        }
+    });
+
+    r.delete('/calendar/names/:id', requireAuth, async (req: any, res: any) => {
+        const svc = svcOr503(res);
+        if (!svc) return;
+        const id = String(req.params.id);
+        try {
+            await mutate(svc, (cfg) => {
+                const names = cfg.names ?? [];
+                if (!names.some((x) => x.id === id))
+                    throw new NotFound('Nom introuvable');
+                cfg.names = names.filter((x) => x.id !== id);
+            });
+            res.json({ ok: true });
+        } catch (e) {
+            fail(res, e);
+        }
+    });
 
     // ── Ne pas fusionner ──────────────────────────────────────────────────────
 

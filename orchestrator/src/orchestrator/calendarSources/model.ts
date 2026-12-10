@@ -60,10 +60,21 @@ export interface UnmergePair {
     date: string;
 }
 
+/** Nom affiché d'UN événement (pas une règle) : posé depuis l'app, retrouvé
+ *  par n'importe laquelle de ses clés d'occurrence, oublié 7 j après sa date. */
+export interface EventName {
+    id: string;
+    keys: string[];
+    date: string;
+    title: string;
+}
+
 export interface SourcesConfig {
     sources: CalendarSource[];
     renames: RenameRule[];
     unmerge: UnmergePair[];
+    /** Absent = aucun (anciens fichiers, configs de test). */
+    names?: EventName[];
     unified: { enabled: boolean; calendarId: string | null };
 }
 
@@ -438,4 +449,29 @@ export function normalizeUnmerge(raw: unknown): UnmergePair {
     const [x, y] = [a, b].sort();
     const id = nonEmpty(raw.id) ? raw.id : `um-${shortHash(`${x}|${y}`, 10)}`;
     return { id, a: x, b: y, date };
+}
+
+/** Nom affiché d'un événement ; id déterministe (clés triées). */
+export function normalizeEventName(raw: unknown): EventName {
+    if (!isObj(raw)) throw new Error('Nom invalide');
+    const keys = Array.isArray(raw.keys)
+        ? [...new Set(raw.keys.filter(nonEmpty).map((k) => k.trim()))]
+        : [];
+    if (
+        keys.length === 0 ||
+        keys.length > 10 ||
+        keys.some((k) => k.length > 300)
+    )
+        throw new Error("Clés d'occurrence invalides (1 à 10)");
+    const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+    if (!title || title.length > 120)
+        throw new Error('Nom requis (120 caractères au plus)');
+    const date = raw.date;
+    if (typeof date !== 'string' || !YMD.test(date))
+        throw new Error('Date invalide (AAAA-MM-JJ)');
+    const sorted = [...keys].sort();
+    const id = nonEmpty(raw.id)
+        ? raw.id
+        : `en-${shortHash(sorted.join('|'), 10)}`;
+    return { id, keys: sorted, date, title };
 }

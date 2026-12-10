@@ -15,6 +15,8 @@ import {
     type OutputChannel,
 } from './automations';
 import { listScenes } from './scenes';
+import { addDays, localYmd } from './schedule/dayPlan';
+import { completeCard, fetchDueCards, formatDueForLlm } from './techo/client';
 import { readAllDeviceStates } from './deviceConditions';
 import { sendNotification, speakText } from './notify';
 
@@ -436,6 +438,51 @@ export function getVirtualTools(): OpenAI.Chat.ChatCompletionTool[] {
         {
             type: 'function',
             function: {
+                name: 'techo_due',
+                description:
+                    'Échéances des post-its Techō (choses à faire avant une date, PAS des rendez-vous). ' +
+                    "À appeler pour « qu'est-ce que je dois rendre / finir cette semaine », « j'ai des choses en retard ? », " +
+                    "ou en complément de l'agenda quand on parle d'une journée. from/to en AAAA-MM-JJ (défaut : aujourd'hui → +7 jours) ; " +
+                    "les post-its en retard sont toujours inclus. Chaque ligne porte l'id pour techo_complete.",
+                parameters: {
+                    type: 'object',
+                    properties: {
+                        from: {
+                            type: 'string',
+                            description:
+                                "Début AAAA-MM-JJ (défaut aujourd'hui).",
+                        },
+                        to: {
+                            type: 'string',
+                            description:
+                                'Fin AAAA-MM-JJ incluse (défaut from + 7 jours).',
+                        },
+                    },
+                },
+            },
+        },
+        {
+            type: 'function',
+            function: {
+                name: 'techo_complete',
+                description:
+                    "Coche (ou décoche) un post-it Techō à échéance, seulement quand Jérémy dit l'avoir fait. id = celui rendu par techo_due.",
+                parameters: {
+                    type: 'object',
+                    properties: {
+                        id: { type: 'string' },
+                        done: {
+                            type: 'boolean',
+                            description: 'false = décocher (défaut true).',
+                        },
+                    },
+                    required: ['id'],
+                },
+            },
+        },
+        {
+            type: 'function',
+            function: {
                 name: 'watch_for',
                 description:
                     "Pose une attente : Jérémy attend quelque chose (un mail, une réponse, un colis, un événement) et veut être prévenu dès que ça arrive. what = ce qu'il attend, en une phrase ; keywords = 1 à 5 mots précis qu'on retrouvera dans l'événement (noms propres, numéro, sujet) ; source facultative : mail, deliveries, calendar, yoji ou external:<app> ; days = durée (défaut 7). Pour un mail, la lecture IA du courrier guette aussi.",
@@ -775,6 +822,43 @@ export async function handleVirtualTool(
                     content: `La secrétaire n'a pas pu faire le point : ${message}`,
                 };
             }
+        }
+
+        case 'techo_due': {
+            const today = localYmd(new Date());
+            const from =
+                typeof args.from === 'string' &&
+                /^\d{4}-\d{2}-\d{2}$/.test(args.from)
+                    ? args.from
+                    : today;
+            const to =
+                typeof args.to === 'string' &&
+                /^\d{4}-\d{2}-\d{2}$/.test(args.to) &&
+                args.to >= from
+                    ? args.to
+                    : addDays(from, 7);
+            const r = await fetchDueCards({ from, to, overdue: true });
+            return {
+                id: toolCall.id,
+                content: r.ok
+                    ? formatDueForLlm(r.value, today)
+                    : `Échéances Techō indisponibles : ${r.message}`,
+            };
+        }
+
+        case 'techo_complete': {
+            if (typeof args.id !== 'string' || !args.id.trim())
+                return { id: toolCall.id, content: 'id du post-it manquant' };
+            const done = args.done !== false;
+            const r = await completeCard(args.id.trim(), done);
+            return {
+                id: toolCall.id,
+                content: r.ok
+                    ? `Post-it ${done ? 'coché' : 'décoché'}${
+                          r.value ? ` : ${r.value.title}` : ''
+                      }.`
+                    : `Impossible de modifier le post-it : ${r.message}`,
+            };
         }
 
         case 'watch_for': {

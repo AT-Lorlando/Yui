@@ -16,10 +16,12 @@ import {
     RenameRule,
     SourcesConfig,
     UnmergePair,
+    EventName,
     normalizeRename,
     normalizeSource,
     normalizeStoredSource,
     normalizeUnmerge,
+    normalizeEventName,
     sameGoogleCalendar,
     seedSources,
 } from './model';
@@ -47,11 +49,16 @@ interface Loaded {
      * supprimée ne revient donc pas.
      */
     knownGoogle: string[];
-    invalid: { sources: unknown[]; renames: unknown[]; unmerge: unknown[] };
+    invalid: {
+        sources: unknown[];
+        renames: unknown[];
+        unmerge: unknown[];
+        names: unknown[];
+    };
 }
 
 function emptyInvalid(): Loaded['invalid'] {
-    return { sources: [], renames: [], unmerge: [] };
+    return { sources: [], renames: [], unmerge: [], names: [] };
 }
 
 function arr(v: unknown): unknown[] {
@@ -71,6 +78,7 @@ function load(google: GoogleCalendarInfo[] | null, today: string): Loaded {
                 sources: seedSources(google ?? [], null),
                 renames: [],
                 unmerge: [],
+                names: [],
                 unified: { enabled: false, calendarId: null },
             },
             written: false,
@@ -155,7 +163,19 @@ function load(google: GoogleCalendarInfo[] | null, today: string): Loaded {
         }
     }
 
-    const config: SourcesConfig = { sources, renames, unmerge, unified };
+    const names: EventName[] = [];
+    for (const entry of arr(r.names)) {
+        try {
+            const n = normalizeEventName(entry);
+            if (n.date < cutoff) continue;
+            names.push(n);
+        } catch (e) {
+            invalid.names.push(entry);
+            Logger.warn(`[calendar-sources] nom affiché ignoré : ${why(e)}`);
+        }
+    }
+
+    const config: SourcesConfig = { sources, renames, unmerge, names, unified };
     const knownGoogle = arr(r.knownGoogle).filter(
         (x): x is string => typeof x === 'string' && !!x,
     );
@@ -265,6 +285,7 @@ function write(loaded: Loaded): void {
         sources: [...config.sources, ...invalid.sources],
         renames: [...config.renames, ...invalid.renames],
         unmerge: [...config.unmerge, ...invalid.unmerge],
+        names: [...(config.names ?? []), ...invalid.names],
         unified: config.unified,
         knownGoogle: loaded.knownGoogle,
     };

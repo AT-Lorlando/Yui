@@ -98,6 +98,11 @@ export interface UnifiedEvent {
     attendees: string[];
     ruleId: string | null;
     role: SourceRole;
+    /** Trajet en train regroupé (trains.ts). */
+    trip?: import('./trains').TrainTrip;
+    /** Nom affiché posé depuis l'app : titre d'origine et id du nom. */
+    originalTitle?: string;
+    nameId?: string;
 }
 
 function slotKey(o: SourceOccurrence): string {

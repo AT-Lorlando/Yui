@@ -9,6 +9,7 @@ import {
     normalizeRename,
     normalizeSource,
     normalizeUnmerge,
+    normalizeEventName,
     seedSources,
     sourceFor,
 } from './model';
@@ -397,5 +398,41 @@ assert.strictEqual(
     normalizeUnmerge({ a: 'b', b: 'a', date: '2026-12-03' }).id,
     normalizeUnmerge({ a: 'a', b: 'b', date: '2026-12-03' }).id,
 );
+
+// Nom affiché : clés dédoublonnées et triées, id stable, titre borné
+{
+    const a = normalizeEventName({
+        keys: ['ics:pro:B', 'g:perso:A', 'ics:pro:B'],
+        date: '2026-12-11',
+        title: '  Afterwork  ',
+    });
+    assert.deepStrictEqual(a.keys, ['g:perso:A', 'ics:pro:B']);
+    assert.strictEqual(a.title, 'Afterwork');
+    assert.match(a.id, /^en-/);
+    assert.strictEqual(
+        normalizeEventName({
+            keys: ['ics:pro:B', 'g:perso:A'],
+            date: '2026-12-11',
+            title: 'X',
+        }).id,
+        a.id,
+    );
+    assert.throws(() =>
+        normalizeEventName({ keys: [], date: '2026-12-11', title: 'X' }),
+    );
+    assert.throws(() =>
+        normalizeEventName({ keys: ['a'], date: '2026-12-11', title: ' ' }),
+    );
+    assert.throws(() =>
+        normalizeEventName({ keys: ['a'], date: '11/12', title: 'X' }),
+    );
+    assert.throws(() =>
+        normalizeEventName({
+            keys: ['a'],
+            date: '2026-12-11',
+            title: 'x'.repeat(121),
+        }),
+    );
+}
 
 console.log('calendarSources/model.test OK');

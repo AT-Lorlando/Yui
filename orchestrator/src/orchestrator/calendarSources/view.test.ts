@@ -17,6 +17,7 @@ const cfg = (p: Partial<SourcesConfig> = {}): SourcesConfig => ({
     ],
     renames: p.renames ?? [],
     unmerge: p.unmerge ?? [],
+    names: p.names ?? [],
     unified: p.unified ?? { enabled: true, calendarId: 'unified@group' },
 });
 
@@ -67,6 +68,32 @@ const TO = '2027-03-01';
         v.map((u) => u.title),
         ['Vrai'],
     );
+}
+
+// ancien id de l'instance : adopté, sauf doublon d'un des nôtres ; autre instance écartée
+{
+    const f = (title: string, date: string, inst: string) =>
+        occ({
+            sourceId: 'perso',
+            title,
+            date,
+            ruleId: 'facture',
+            yuiInstance: inst,
+            key: `g:perso:${inst}-${date}`,
+        });
+    const snaps = {
+        perso: [
+            f('Facture nov', '2026-12-01', 'ancien'),
+            f('Facture nov bis', '2026-12-01', 'prod'),
+            f('Facture déc', '2026-12-31', 'ancien'),
+            f('Facture dev', '2026-12-31', 'dev'),
+        ],
+    };
+    const v = buildView(cfg(), snaps, 'prod', FROM, TO, ['ancien']);
+    assert.deepStrictEqual(v.map((u) => u.title).sort(), [
+        'Facture déc',
+        'Facture nov bis',
+    ]);
 }
 
 // fenêtre : chevauchement [from, to]
@@ -209,6 +236,38 @@ const TO = '2027-03-01';
             .length,
         2,
     );
+}
+
+// Nom affiché : appliqué après la fusion, trouvé par n'importe quelle clé
+{
+    const pro = occ({
+        sourceId: 'outlook-pro',
+        title: 'Professional meeting',
+        key: 'ics:outlook-pro:U1',
+    });
+    const autre = occ({
+        sourceId: 'outlook-pro',
+        title: 'Professional meeting',
+        key: 'ics:outlook-pro:U2',
+        start: '18:00',
+    });
+    const c = cfg({
+        names: [
+            {
+                id: 'en-1',
+                keys: ['ics:outlook-pro:U1'],
+                date: pro.date,
+                title: 'Afterwork',
+            },
+        ],
+    });
+    const v = buildView(c, { 'outlook-pro': [pro, autre] }, 'prod', FROM, TO);
+    const named = v.find((u) => u.nameId === 'en-1');
+    assert.strictEqual(named?.title, 'Afterwork');
+    assert.strictEqual(named?.originalTitle, 'Professional meeting');
+    const other = v.find((u) => u.members[0].key === 'ics:outlook-pro:U2');
+    assert.strictEqual(other?.title, 'Professional meeting');
+    assert.strictEqual(other?.nameId, undefined);
 }
 
 console.log('view.test.ts OK');

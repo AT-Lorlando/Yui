@@ -4,10 +4,16 @@
 import type { AgendaEvent } from '../agendaSecretary';
 import { addDays } from '../schedule/dayPlan';
 import { mergeOccurrences, UnifiedEvent } from './merge';
-import type { CalendarSource, SourceRole, SourcesConfig } from './model';
+import type {
+    CalendarSource,
+    EventName,
+    SourceRole,
+    SourcesConfig,
+} from './model';
 import { sameGoogleCalendar } from './model';
 import type { SourceOccurrence } from './occurrence';
 import { applyRenames } from './rename';
+import { groupTrainTrips } from './trains';
 
 /** Une source qui est l'agenda « Unifié » lui-même : jamais lue (boucle). */
 export function isUnifiedSource(
@@ -43,6 +49,9 @@ export function buildView(
     myInstance: string | null,
     from: string,
     to: string,
+    /** Nos anciens ids (avant YUI_INSTANCE) : leurs événements sont les nôtres,
+     *  sauf doublon d'un des nôtres (même règle, même date). */
+    legacyInstances: string[] = [],
 ): UnifiedEvent[] {
     const active = cfg.sources.filter(
         (s) => s.enabled && !isUnifiedSource(s, cfg.unified.calendarId),
@@ -53,16 +62,59 @@ export function buildView(
             if (o.sourceId !== s.id) continue;
             if (o.yuiUnified) continue;
             // Événement posé par l'autre instance (dev/prod, même compte).
-            if (o.yuiInstance && o.yuiInstance !== myInstance) continue;
+            if (
+                o.yuiInstance &&
+                o.yuiInstance !== myInstance &&
+                !legacyInstances.includes(o.yuiInstance)
+            )
+                continue;
             if (o.date > to || lastDayOf(o) < from) continue;
             occs.push(o);
         }
     }
-    return mergeOccurrences(
-        applyRenames(occs, cfg.renames),
-        active,
-        cfg.unmerge,
-    ).filter((u) => u.date <= to && lastDayOf(u) >= from);
+    const ours = new Set(
+        occs
+            .filter((o) => o.ruleId && o.yuiInstance === myInstance)
+            .map((o) => `${o.ruleId}@${o.date}`),
+    );
+    const kept = occs.filter(
+        (o) =>
+            !(
+                o.ruleId &&
+                o.yuiInstance &&
+                o.yuiInstance !== myInstance &&
+                ours.has(`${o.ruleId}@${o.date}`)
+            ),
+    );
+    return applyEventNames(
+        groupTrainTrips(
+            mergeOccurrences(
+                applyRenames(kept, cfg.renames),
+                active,
+                cfg.unmerge,
+            ),
+        ).filter((u) => u.date <= to && lastDayOf(u) >= from),
+        cfg.names ?? [],
+    );
+}
+
+/** Noms affichés : APRÈS la fusion (un nom ne défait ni ne crée de groupe),
+ *  retrouvés par n'importe quelle clé d'occurrence du groupe. */
+export function applyEventNames(
+    events: UnifiedEvent[],
+    names: EventName[],
+): UnifiedEvent[] {
+    if (names.length === 0) return events;
+    const byKey = new Map<string, EventName>();
+    for (const n of names) for (const k of n.keys) byKey.set(k, n);
+    return events.map((u) => {
+        const n = u.members
+            .map((m) => byKey.get(m.key))
+            .find((x): x is EventName => !!x);
+        return n
+            ? { ...u, originalTitle: u.title, title: n.title, nameId: n.id }
+            : u;
+    });
 }
 
 export type UnifiedAgendaEvent = AgendaEvent & {

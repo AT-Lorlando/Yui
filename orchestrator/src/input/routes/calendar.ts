@@ -50,6 +50,13 @@ interface AgendaItem {
     role: string | null;
     /** Couleur de la source gagnante (vue unifiée seulement). */
     color: string | null;
+    /** Clés de toutes les occurrences (nom affiché) ; [] hors vue unifiée. */
+    keys: string[];
+    /** Titre d'origine si un nom affiché est posé, sinon null. */
+    originalTitle: string | null;
+    nameId: string | null;
+    /** Précision pour le lecteur (trajet en train regroupé) ; null sinon. */
+    note: string | null;
     /** Occurrences fusionnées ; [] pour un événement d'une seule source. */
     members: Array<{
         key: string;
@@ -101,7 +108,11 @@ function unifiedItem(u: UnifiedEvent, sources: CalendarSource[]): AgendaItem {
         date: e.date,
         endDate: e.endDate,
         start: e.start,
-        end: e.allDay ? null : endOf(e.start, e.durationMin),
+        // Trajet Gmail : seule l'heure de départ est sûre.
+        end:
+            e.allDay || u.trip?.arrivalUnknown
+                ? null
+                : endOf(e.start, e.durationMin),
         durationMin: e.allDay ? null : e.durationMin,
         allDay: e.allDay,
         calendar: e.calendar ?? null,
@@ -114,6 +125,10 @@ function unifiedItem(u: UnifiedEvent, sources: CalendarSource[]): AgendaItem {
         sourceIds: [...u.sourceIds],
         role: e.role,
         color: byId.get(u.winner.sourceId)?.color ?? null,
+        keys: u.members.map((o) => o.key),
+        originalTitle: u.originalTitle ?? null,
+        nameId: u.nameId ?? null,
+        note: u.trip ? u.description : null,
         members:
             u.members.length > 1
                 ? u.members.map((o) => ({
@@ -224,6 +239,10 @@ export async function buildAgenda(
                     sourceIds: e.calendarId ? [e.calendarId] : [],
                     role: null,
                     color: null,
+                    keys: [],
+                    originalTitle: null,
+                    nameId: null,
+                    note: null,
                     members: [],
                 });
             }
