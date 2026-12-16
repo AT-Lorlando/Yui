@@ -29,7 +29,18 @@ export default class NukiController {
             name: String(l.name),
             deviceType: Number(l.deviceType ?? 0),
         }));
-        Logger.info(`Door cache: ${this.doorCache.map((d) => d.name).join(', ')}`);
+        Logger.info(
+            `Door cache: ${this.doorCache.map((d) => d.name).join(', ')}`,
+        );
+    }
+
+    /** Première porte connue, en interrogeant le bridge si aucune ne l'est encore
+     *  (bridge absent au démarrage). */
+    private async firstDoor(): Promise<DoorEntry> {
+        if (!this.doorCache.length) await this.initCache();
+        const door = this.doorCache[0];
+        if (!door) throw new Error('Aucune porte configurée.');
+        return door;
     }
 
     public getDoorNames(): string[] {
@@ -51,32 +62,37 @@ export default class NukiController {
 
     /** Lock the first (and only) door — no name needed. */
     public async lockFirst(): Promise<string> {
-        const door = this.doorCache[0];
-        if (!door) throw new Error('Aucune porte configurée.');
+        const door = await this.firstDoor();
         await this.lock(door.nukiId, door.deviceType);
         return `${door.name} : verrouillée`;
     }
 
     /** Unlock the first (and only) door — no name needed. */
     public async unlockFirst(): Promise<string> {
-        const door = this.doorCache[0];
-        if (!door) throw new Error('Aucune porte configurée.');
+        const door = await this.firstDoor();
         await this.unlock(door.nukiId, door.deviceType);
         return `${door.name} : déverrouillée`;
     }
 
-    public async controlDoor(name: string, action: 'lock' | 'unlock'): Promise<string> {
+    public async controlDoor(
+        name: string,
+        action: 'lock' | 'unlock',
+    ): Promise<string> {
         const door = this.findDoor(name);
         if (!door) {
             const available = this.getDoorNames().join(', ');
-            throw new Error(`Porte "${name}" introuvable. Portes disponibles : ${available}`);
+            throw new Error(
+                `Porte "${name}" introuvable. Portes disponibles : ${available}`,
+            );
         }
         if (action === 'lock') {
             await this.lock(door.nukiId, door.deviceType);
         } else {
             await this.unlock(door.nukiId, door.deviceType);
         }
-        return `${door.name} : ${action === 'lock' ? 'verrouillée' : 'déverrouillée'}`;
+        return `${door.name} : ${
+            action === 'lock' ? 'verrouillée' : 'déverrouillée'
+        }`;
     }
 
     public async getAllLocks(): Promise<any[]> {
@@ -85,27 +101,38 @@ export default class NukiController {
             Logger.debug(`Fetching all locks with GET: ${url}`);
             const response = await axios.get(url, { timeout: 10000 });
             Logger.debug(
-                `GET /list response status=${response.status} data=${JSON.stringify(response.data)}`,
+                `GET /list response status=${
+                    response.status
+                } data=${JSON.stringify(response.data)}`,
             );
             if (!Array.isArray(response.data)) {
                 throw new Error(
-                    `Invalid response format from /list: expected array, got ${typeof response.data} — ${JSON.stringify(response.data)}`,
+                    `Invalid response format from /list: expected array, got ${typeof response.data} — ${JSON.stringify(
+                        response.data,
+                    )}`,
                 );
             }
             return response.data;
         } catch (error) {
             if (axios.isAxiosError(error)) {
-                const status = error.response?.status;
-                const data = error.response?.data;
+                // Pas de réponse = bridge éteint ou hors réseau. Le lecteur de
+                // portes journalise la coupure une seule fois.
+                if (!error.response)
+                    throw new Error(
+                        `Bridge Nuki injoignable (${this.baseUrl}, ${
+                            error.code ?? error.message
+                        }) : vérifier son alimentation et son Wi-Fi.`,
+                    );
                 Logger.error(
-                    `GET /list failed: status=${status ?? 'no response'} ` +
-                        `code=${error.code ?? 'none'} ` +
-                        `data=${JSON.stringify(data)} ` +
+                    `GET /list failed: status=${error.response.status} ` +
+                        `data=${JSON.stringify(error.response.data)} ` +
                         `message=${error.message}`,
                 );
             } else {
                 Logger.error(
-                    `Error while fetching all locks: ${error instanceof Error ? error.message : String(error)}`,
+                    `Error while fetching all locks: ${
+                        error instanceof Error ? error.message : String(error)
+                    }`,
                 );
             }
             throw error;
@@ -121,12 +148,16 @@ export default class NukiController {
         } catch (error) {
             if (axios.isAxiosError(error)) {
                 Logger.error(
-                    `GET /lockState failed (nukiId=${nukiId}): status=${error.response?.status ?? 'no response'} ` +
+                    `GET /lockState failed (nukiId=${nukiId}): status=${
+                        error.response?.status ?? 'no response'
+                    } ` +
                         `code=${error.code ?? 'none'} message=${error.message}`,
                 );
             } else {
                 Logger.error(
-                    `Error fetching lock state (nukiId=${nukiId}): ${error instanceof Error ? error.message : String(error)}`,
+                    `Error fetching lock state (nukiId=${nukiId}): ${
+                        error instanceof Error ? error.message : String(error)
+                    }`,
                 );
             }
             throw error;
@@ -152,18 +183,24 @@ export default class NukiController {
             Logger.debug(`Performing lockAction GET: ${url}`);
             const response = await axios.get(url);
             Logger.info(
-                `Lock action ${action} on nukiId=${nukiId} result: ${JSON.stringify(response.data)}`,
+                `Lock action ${action} on nukiId=${nukiId} result: ${JSON.stringify(
+                    response.data,
+                )}`,
             );
             return response.data;
         } catch (error) {
             if (axios.isAxiosError(error)) {
                 Logger.error(
-                    `GET /lockAction failed (nukiId=${nukiId}, action=${action}): status=${error.response?.status ?? 'no response'} ` +
+                    `GET /lockAction failed (nukiId=${nukiId}, action=${action}): status=${
+                        error.response?.status ?? 'no response'
+                    } ` +
                         `code=${error.code ?? 'none'} message=${error.message}`,
                 );
             } else {
                 Logger.error(
-                    `Error during lockAction=${action} (nukiId=${nukiId}): ${error instanceof Error ? error.message : String(error)}`,
+                    `Error during lockAction=${action} (nukiId=${nukiId}): ${
+                        error instanceof Error ? error.message : String(error)
+                    }`,
                 );
             }
             throw error;

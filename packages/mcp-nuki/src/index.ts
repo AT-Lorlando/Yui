@@ -13,12 +13,17 @@ import { EntityStore } from '@yui/shared';
 import type { DoorEntity } from '@yui/shared';
 import NukiController from './NukiController';
 import { buildNukiTools } from './tools';
-import { discoverDoors, refreshDoorStates } from './discovery';
+import { createDoorReader } from './discovery';
 import Logger from './logger';
 
 const nuki = new NukiController();
 let NUKI_TOOLS = buildNukiTools();
 const store = new EntityStore<DoorEntity>('mcp-nuki');
+const doorReader = createDoorReader(nuki, store);
+
+/** Attente maximale du bridge au démarrage : l'orchestrateur lance les serveurs
+ *  MCP un par un, un bridge éteint ne doit ni le retarder ni tuer celui-ci. */
+const STARTUP_WAIT_MS = 4_000;
 
 const server = new Server(
     { name: 'mcp-nuki', version: '1.0.0' },
@@ -49,8 +54,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             }
 
             case 'list_doors': {
-                await refreshDoorStates(nuki, store);
-                const doors = store.getAll();
+                const doors = await doorReader.read();
                 return {
                     content: [
                         { type: 'text', text: JSON.stringify(doors, null, 2) },
@@ -59,8 +63,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             }
 
             case 'refresh_doors': {
-                await discoverDoors(nuki, store);
-                const doors = store.getAll();
+                const doors = await doorReader.read({ force: true });
                 return {
                     content: [
                         {
@@ -91,11 +94,19 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 async function main() {
     Logger.info('Starting Nuki MCP server...');
 
-    await nuki.initCache();
-    NUKI_TOOLS = buildNukiTools(nuki.getDoorNames()[0]);
-    Logger.info(`Tools built with door: ${nuki.getDoorNames()[0] ?? '(none)'}`);
-
-    await discoverDoors(nuki, store);
+    const discovery = doorReader.read().catch(() => [] as DoorEntity[]);
+    const doors = await Promise.race([
+        discovery,
+        new Promise<DoorEntity[]>((r) =>
+            setTimeout(() => r([]), STARTUP_WAIT_MS),
+        ),
+    ]);
+    NUKI_TOOLS = buildNukiTools(doors[0]?.name);
+    Logger.info(
+        doors.length
+            ? `Porte : ${doors[0]!.name}`
+            : 'Aucune porte lue pour l’instant, nouvel essai à chaque lecture',
+    );
 
     const transport = new StdioServerTransport();
     await server.connect(transport);

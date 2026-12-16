@@ -1,21 +1,9 @@
-import type NukiController from './NukiController';
 import type { EntityStore, DoorEntity } from '@yui/shared';
 import Logger from './logger';
 
-export async function discoverDoors(
-    nuki: NukiController,
-    store: EntityStore<DoorEntity>,
-): Promise<void> {
-    const locks = await nuki.getAllLocks();
-    const now = new Date().toISOString();
-
-    const entities: DoorEntity[] = locks.map((lock: any) =>
-        toEntity(lock, now),
-    );
-
-    store.setAll(entities);
-    store.saveSnapshot();
-    Logger.info(`Nuki discovery complete: ${entities.length} doors cached`);
+/** Ce que la lecture demande au bridge (faux dans les tests). */
+export interface DoorSource {
+    getAllLocks(): Promise<any[]>;
 }
 
 /** Pur : une entrée de `/list` du bridge → entité porte. */
@@ -34,15 +22,15 @@ export function toEntity(lock: any, now: string): DoorEntity {
     };
 }
 
-// État frais (25/11/2026) : le store n'était lu qu'au démarrage et après nos
-// propres actions — une porte ouverte à la clé, au bouton ou par l'app Nuki
-// restait « verrouillée » pour Yui. Le bridge tient `lastKnownState` à jour
-// (la serrure lui pousse chaque changement) : `list_doors` le relit, au plus
-// une fois par `DOOR_STATE_TTL_MS`, sans réécrire le snapshot disque.
-export const DOOR_STATE_TTL_MS = 4000;
-
-let lastRefresh = 0;
-let inFlight: Promise<void> | null = null;
+// Le bridge tient `lastKnownState` à jour (la serrure lui pousse chaque
+// changement : clé, bouton, app Nuki) : on le relit au plus une fois par
+// `DOOR_STATE_TTL_MS`.
+export const DOOR_STATE_TTL_MS = 4_000;
+/** Bridge muet : pause avant le prochain essai (chaque essai peut durer 10 s). */
+export const DOOR_RETRY_MS = 15_000;
+/** Au-delà, un état non confirmé n'est plus servi : mieux vaut « inconnu »
+ *  qu'une porte annoncée verrouillée à tort. */
+export const DOOR_STATE_MAX_AGE_MS = 120_000;
 
 /** Pur : faut-il relire le bridge ? */
 export function isStale(
@@ -53,32 +41,61 @@ export function isStale(
     return now - last >= ttl;
 }
 
-/** Relit l'état des portes si périmé. Échec → l'état connu reste servi. */
-export async function refreshDoorStates(
-    nuki: NukiController,
+export interface DoorReader {
+    /** Portes à jour ; lève si le bridge est muet et l'état connu trop vieux. */
+    read(opts?: { force?: boolean }): Promise<DoorEntity[]>;
+}
+
+/**
+ * Lecture des portes tolérante aux absences du bridge : il peut manquer au
+ * démarrage ou disparaître, chaque lecture retente et s'y raccroche d'elle-même.
+ */
+export function createDoorReader(
+    source: DoorSource,
     store: EntityStore<DoorEntity>,
-): Promise<void> {
-    if (!isStale(lastRefresh, Date.now())) return;
-    inFlight ??= (async () => {
+    now: () => number = Date.now,
+): DoorReader {
+    let lastOk = -Infinity;
+    let lastFailure = -Infinity;
+    let lastError: Error | null = null;
+    let inFlight: Promise<void> | null = null;
+
+    async function fetchDoors(): Promise<void> {
         try {
-            const now = new Date().toISOString();
-            const locks = await nuki.getAllLocks();
-            for (const lock of locks) {
-                const fresh = toEntity(lock, now);
-                if (store.getById(fresh.id))
-                    store.updateState(fresh.id, fresh.state);
-                else store.setAll([...store.getAll(), fresh]);
-            }
-            lastRefresh = Date.now();
+            const locks = await source.getAllLocks();
+            const at = new Date(now()).toISOString();
+            const known = store.getAll().length;
+            store.setAll(locks.map((lock) => toEntity(lock, at)));
+            if (store.getAll().length !== known) store.saveSnapshot();
+            if (lastError) Logger.info('[nuki] bridge de nouveau joignable');
+            lastOk = now();
+            lastError = null;
         } catch (e) {
-            Logger.warn(
-                `[nuki] relecture d'état impossible (${
-                    e instanceof Error ? e.message : String(e)
-                }) — état connu servi`,
-            );
-        } finally {
-            inFlight = null;
+            const error = e instanceof Error ? e : new Error(String(e));
+            if (!lastError) Logger.warn(`[nuki] ${error.message}`);
+            lastFailure = now();
+            lastError = error;
         }
-    })();
-    await inFlight;
+    }
+
+    return {
+        async read({ force = false } = {}) {
+            const due =
+                force ||
+                (isStale(lastOk, now()) &&
+                    (!lastError || isStale(lastFailure, now(), DOOR_RETRY_MS)));
+            if (due) {
+                inFlight ??= fetchDoors().finally(() => {
+                    inFlight = null;
+                });
+                await inFlight;
+            }
+            if (
+                lastError &&
+                (force || isStale(lastOk, now(), DOOR_STATE_MAX_AGE_MS))
+            )
+                throw lastError;
+            return store.getAll();
+        },
+    };
 }
