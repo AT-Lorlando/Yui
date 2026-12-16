@@ -52,6 +52,7 @@
     "dev:weather": "npx ts-node packages/mcp-weather/src/index.ts",
     "dev:obsidian": "npx ts-node packages/mcp-obsidian/src/index.ts",
     "voice": "python3 voice/server.py",
+    "voice:clone": "cd voice && ${POCKET_VENV:-.venv-pocket}/bin/python clone_voice.py",
     "xtts-server": "COQUI_TOS_AGREED=1 /home/chuya/.venvs/xtts/bin/python voice/tts_engine.py",
     "record-voice": "python3 voice/record_voice.py",
     "format": "prettier --write \"**/*.ts\"",
