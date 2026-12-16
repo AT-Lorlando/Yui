@@ -68,3 +68,29 @@ def test_hallucination_reason_combines():
     assert reason and reason.startswith("no-speech")
     reason, _ = hallucination_reason("Sous-titrage ST' 501", [seg(0, 1.5)])
     assert reason and reason.startswith("credits")
+
+
+PROMPT = ("Transcription en français. Parole spontanée. "
+          "Mots du foyer : Salon, Cuisine, Mentalist, WiiM.")
+
+
+def test_prompt_echo_is_rejected():
+    for text in [
+        "Transcription en français.",
+        "transcription en français",
+        "Parole spontanée.",
+        "Transcription en français. Parole spontanée.",
+        "Transcription en français. Transcription en français.",
+        "Mots du foyer : Salon, Cuisine, Mentalist, WiiM.",
+        "Mots du foyer, Salon, Cuisine.",
+    ]:
+        reason, _ = hallucination_reason(text, [seg(0, 2)], prompt=PROMPT)
+        assert reason == "prompt-echo", text
+
+
+def test_orders_using_household_words_still_pass():
+    for text in ["Salon.", "Allume la cuisine", "Lance Mentalist", "Mentalist, salon",
+                 "Donne-moi la transcription en français de ce mail"]:
+        reason, _ = hallucination_reason(text, [seg(0, 2)], prompt=PROMPT)
+        assert reason is None, text
+    assert hallucination_reason("Transcription en français.", [seg(0, 2)])[0] is None   # sans consigne connue

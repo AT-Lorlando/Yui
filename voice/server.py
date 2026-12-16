@@ -150,6 +150,7 @@ class WhisperSTT:
             max_no_speech=STT_MAX_NO_SPEECH,
             min_logprob=STT_MIN_LOGPROB,
             max_compression=STT_MAX_COMPRESSION,
+            prompt=initial_prompt or self.INITIAL_PROMPT,
         )
         if reason:
             log.warning(f"[stt] rejeté ({reason}) chars={len(text)} [{st.summary()}]")

@@ -8,7 +8,8 @@ regardé »… Ces textes partaient au LLM comme de vrais ordres (3 ordres sur
 
 - texte : un générique de sous-titres rejette TOUTE l'utterance (aucun
   ordre réel ne contient « sous-titrage ») ; une formule de politesse
-  (« à bientôt ») ne rejette que si l'énoncé se réduit à elle ;
+  (« à bientôt ») ne rejette que si l'énoncé se réduit à elle ; un énoncé
+  fait seulement de notre `initial_prompt` est un écho, pas un ordre ;
 - statistiques des segments : `no_speech_prob` pondéré par la durée,
   `avg_logprob` moyen et `compression_ratio` (répétitions).
 """
@@ -101,6 +102,21 @@ def text_reason(text: str) -> Optional[str]:
     return None
 
 
+def is_prompt_echo(text: str, prompt: str) -> bool:
+    """L'énoncé n'est-il que des phrases de notre propre `initial_prompt` ?
+
+    Sur du bruit, Whisper le recrache (« Transcription en français. » sur 4 des
+    18 enregistrements réels testés le 16/12/2026). La liste des mots du foyer
+    ne compte que précédée de son intitulé : « Salon. » reste un ordre."""
+    def norm(s: str) -> str:
+        return " ".join(_WORD_RE.findall(s.lower()))
+
+    known = {norm(p) for p in re.split(r"[.!?]", prompt)} - {""}
+    parts = [norm(p) for p in re.split(r"[.!?]", text)]
+    parts = [p for p in parts if p]
+    return bool(parts) and all(p in known or p.startswith("mots du foyer") for p in parts)
+
+
 def stats_reason(
     st: SegmentStats,
     *,
@@ -127,13 +143,18 @@ def hallucination_reason(
     max_no_speech: float = 0.5,
     min_logprob: float = -1.0,
     max_compression: float = 2.4,
+    prompt: str = "",
 ) -> tuple[Optional[str], SegmentStats]:
     """(raison ou None, statistiques) — None = texte à transmettre."""
     st = collect_stats(segments)
-    reason = text_reason(text) or stats_reason(
-        st,
-        max_no_speech=max_no_speech,
-        min_logprob=min_logprob,
-        max_compression=max_compression,
+    reason = (
+        text_reason(text)
+        or ("prompt-echo" if prompt and is_prompt_echo(text, prompt) else None)
+        or stats_reason(
+            st,
+            max_no_speech=max_no_speech,
+            min_logprob=min_logprob,
+            max_compression=max_compression,
+        )
     )
     return reason, st
