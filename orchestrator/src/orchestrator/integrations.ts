@@ -23,15 +23,20 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
     return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Pure: returns new server configs with `env` populated from the map. */
+/**
+ * Pure: returns new server configs with `env` populated from the map.
+ * Les adresses partagées (entrée « orchestrator » : bridges Hue et Nuki…) vont
+ * à tous nos paquets. Pas aux paquets tiers (npx) : un `env` leur ouvrirait
+ * l'environnement complet, secrets compris (cf. connectServer).
+ */
 export function applyIntegrations(
     servers: McpServerConfig[],
     map: IntegrationsMap,
 ): McpServerConfig[] {
     return servers.map((s) => {
-        const entry = map[s.name];
-        if (!entry || Object.keys(entry).length === 0) return { ...s };
-        return { ...s, env: { ...entry } };
+        const shared = s.command === 'node' ? map.orchestrator : undefined;
+        const env = { ...shared, ...map[s.name] };
+        return Object.keys(env).length ? { ...s, env } : { ...s };
     });
 }
 

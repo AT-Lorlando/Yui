@@ -39,6 +39,23 @@ function run(): void {
     const applied2 = applyIntegrations(servers, { 'mcp-hue': {} });
     assert.strictEqual(applied2[0].env, undefined);
 
+    // ── adresses partagées : l'entrée « orchestrator » va à nos paquets ──────
+    {
+        const nuki = { name: 'mcp-nuki', command: 'node', args: ['nuki.js'] };
+        const hue = { name: 'mcp-hue', command: 'node', args: ['hue.js'] };
+        const tiers = { name: 'mcp-search', command: 'npx', args: ['tavily'] };
+        const out = applyIntegrations([nuki, hue, tiers], {
+            orchestrator: { NUKI_HOST: '10.0.0.7', GOVEE_IP: '10.0.0.1' },
+            'mcp-hue': { GOVEE_IP: '10.0.0.2' },
+        });
+        // Sans entrée à lui, mcp-nuki reçoit quand même l'adresse du bridge.
+        assert.strictEqual(out[0].env?.NUKI_HOST, '10.0.0.7');
+        // L'entrée propre au serveur gagne.
+        assert.strictEqual(out[1].env?.GOVEE_IP, '10.0.0.2');
+        // Un paquet tiers ne reçoit rien : un `env` lui ouvrirait tout le .env.
+        assert.strictEqual(out[2].env, undefined);
+    }
+
     // ── validateIntegrations ──────────────────────────────────────────────────
     assert.deepStrictEqual(
         validateIntegrations({ 'mcp-hue': { HUE_BRIDGE_IP: '10.0.0.42' } }),
