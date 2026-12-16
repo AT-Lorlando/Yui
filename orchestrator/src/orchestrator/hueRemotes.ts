@@ -520,19 +520,9 @@ let musicCache: { ts: number; playing: boolean } = { ts: 0, playing: false };
 let volumePending = 0;
 let volumeTimer: NodeJS.Timeout | null = null;
 
-async function isMusicPlaying(deps: HueRemotesDeps): Promise<boolean> {
+/** Musique en cours d'après Spotify, qui reçoit aussi le volume de la molette. */
+export async function isMusicPlaying(deps: HueRemotesDeps): Promise<boolean> {
     if (Date.now() - musicCache.ts < MUSIC_CACHE_MS) return musicCache.playing;
-    // WiiM d'abord : local (~10 ms) et vrai pour TOUTES les sources (Spotify,
-    // Tidal Connect, Bluetooth…). L'API Spotify ne voit que Spotify.
-    try {
-        const st = (await deps.callTool('wiim_status', {})) as {
-            playing?: boolean;
-        };
-        musicCache = { ts: Date.now(), playing: st?.playing === true };
-        return musicCache.playing;
-    } catch {
-        /* mcp-wiim absent/injoignable → repli Spotify */
-    }
     try {
         const st = (await deps.callTool('get_playback_state', {})) as {
             playing?: boolean;

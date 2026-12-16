@@ -1,5 +1,9 @@
 import assert from 'assert';
-import { resolveSpeakerDevice } from './resolveDevice';
+import {
+    isSono,
+    readableDeviceName,
+    resolveSpeakerDevice,
+} from './resolveDevice';
 
 function run(): void {
     const devices = [
@@ -33,6 +37,28 @@ function run(): void {
     assert.strictEqual(
         resolveSpeakerDevice(two, 'zzz', { avrFallback: true }),
         undefined,
+    );
+    // La Sono s'annonce sous son identifiant : le nom choisi avant le
+    // renommage (gardé par l'app) doit rester valable.
+    const hash = '147740448c0ed38946685ec2fe9273a55a576284';
+    assert.strictEqual(
+        resolveSpeakerDevice([{ id: hash, name: 'Sono', type: 'AVR' }], hash)
+            ?.id,
+        hash,
+    );
+
+    // Tous les noms que la Sono a portés, sans capturer d'autres enceintes.
+    for (const n of ['Sono', 'sono', 'la sono', 'WiiM', 'WiiM Ultra-65B6'])
+        assert.strictEqual(isSono(n), true, n);
+    for (const n of ['Google Home', 'Salon', 'Sonos One', 'Les enceintes'])
+        assert.strictEqual(isSono(n), false, n);
+
+    // Nom lisible à la place de l'identifiant, pour l'AVR seulement.
+    assert.strictEqual(readableDeviceName(hash, 'AVR'), 'Sono');
+    assert.strictEqual(readableDeviceName(hash, 'TV'), hash);
+    assert.strictEqual(
+        readableDeviceName('Téléviseur Salon', 'TV'),
+        'Téléviseur Salon',
     );
     console.log('All resolveDevice tests passed');
 }

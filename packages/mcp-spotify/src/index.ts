@@ -24,7 +24,8 @@ import {
     stopStreamer,
     waitForSeederDevice,
 } from './streamer';
-import { resolveSpeakerDevice } from './resolveDevice';
+import { isSono, resolveSpeakerDevice } from './resolveDevice';
+import { findSpeakerTarget } from './speakerTarget';
 import { playlists as playlistsModule } from './playlists';
 import { library as libraryModule } from './library';
 import { likesSort as likesSortModule } from './likesSort';
@@ -169,59 +170,38 @@ async function playOnSpeaker(
         return { content: [{ type: 'text', text: description }] };
     }
 
-    // La liste Spotify Connect est paresseuse : une enceinte qui sort de veille
-    // (WiiM notamment) peut mettre quelques secondes à y réapparaître. Sans ces
-    // relectures, la scène allumait l'ampli puis échouait en silence sur
-    // "device not found" — symptôme : ampli allumé, pas de musique.
-    let device:
-        | Awaited<ReturnType<typeof spotify.getDevices>>[number]
-        | undefined;
-    let devices: Awaited<ReturnType<typeof spotify.getDevices>> = [];
-    for (let attempt = 0; attempt < 3; attempt++) {
-        if (attempt > 0) await new Promise((r) => setTimeout(r, 1500));
-        devices = await spotify.getDevices();
-        device = resolveSpeakerDevice(devices, speakerName, {
-            avrFallback: speakerName === DEFAULT_SPEAKER,
-        });
-        if (device?.id) break;
-        Logger.warn(
-            `Speaker "${speakerName}" absent de Spotify Connect (essai ${
-                attempt + 1
-            }/3) — devices: ${
-                devices.map((d) => d.name).join(', ') || 'aucun'
-            }`,
-        );
-        // Une enceinte Cast pure (Google Home…) n'apparaîtra JAMAIS dans
-        // Connect : basculer sur le chemin streamer sans épuiser les essais.
-        if (attempt === 0) {
-            const cast = await findCastDevice(speakerName).catch(() => null);
-            if (cast) return playViaCast(cast, playFn);
-        }
-    }
-
-    if (!device?.id) {
+    const target = await findSpeakerTarget(speakerName, DEFAULT_SPEAKER, {
+        getDevices: () => spotify.getDevices(),
+        findCastDevice,
+    });
+    if (target.kind === 'cast') return playViaCast(target.cast, playFn);
+    if (target.kind === 'missing') {
         const names =
-            devices
+            target.devices
                 .map((d) => `${d.name} (${d.type})`)
                 .filter(Boolean)
-                .join(', ') || 'none';
+                .join(', ') || 'aucun';
+        const hint = isSono(speakerName)
+            ? " Réveille l'enceinte, ou choisis-la une fois dans l'app Spotify."
+            : '';
         return {
             content: [
                 {
                     type: 'text',
-                    text: `Device "${speakerName}" not found after 3 attempts. Available: ${names}.`,
+                    text: `« ${speakerName} » n'est pas visible dans Spotify Connect. Appareils visibles : ${names}.${hint}`,
                 },
             ],
             isError: true,
         };
     }
+    const deviceId = target.device.id!;
 
-    await spotify.transferPlayback(device.id);
+    await spotify.transferPlayback(deviceId);
     // Le transfert n'est pas synchrone côté Spotify : un play immédiat peut
     // tomber sur 404 "Device not found". Une reprise suffit en pratique.
     let description: string;
     try {
-        description = await playFn(device.id);
+        description = await playFn(deviceId);
     } catch (err: any) {
         if (
             err?.statusCode === 404 ||
@@ -231,7 +211,7 @@ async function playOnSpeaker(
                 'play après transfert a échoué (404) — nouvelle tentative dans 1.5s',
             );
             await new Promise((r) => setTimeout(r, 1500));
-            description = await playFn(device.id);
+            description = await playFn(deviceId);
         } else {
             throw err;
         }
@@ -721,7 +701,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                 }
                 const devices = await spotify.getDevices();
                 const device = resolveSpeakerDevice(devices, target, {
-                    avrFallback: target === DEFAULT_SPEAKER,
+                    avrFallback: isSono(target) || target === DEFAULT_SPEAKER,
                 });
                 if (!device?.id) {
                     return {

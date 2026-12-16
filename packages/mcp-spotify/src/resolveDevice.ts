@@ -4,9 +4,28 @@ export interface DeviceLike {
     type?: string | null;
 }
 
+/** Nom de la WiiM Ultra du salon, tel que l'utilisateur l'appelle. */
+export const SONO_NAME = 'Sono';
+
+/**
+ * La Sono sous tous les noms qu'elle a portés (« Sono », « WiiM Ultra-65B6 »,
+ * « WiiM »…) : les prompts et les scènes gardent parfois un ancien nom.
+ */
+export function isSono(name: string): boolean {
+    return /\b(sono|wiim)\b/i.test(name);
+}
+
+/** Spotify donne à la WiiM son identifiant pour nom : afficher « Sono ». */
+export function readableDeviceName(
+    name: string,
+    type: string | null | undefined,
+): string {
+    return type === 'AVR' && /^[0-9a-f]{16,}$/i.test(name) ? SONO_NAME : name;
+}
+
 /**
  * Résout un nom de haut-parleur vers un device Spotify Connect
- * (exact → partiel → AVR unique si `avrFallback`).
+ * (identifiant ou nom exact → partiel → AVR unique si `avrFallback`).
  *
  * Le repli AVR existe pour la WiiM, qui s'annonce parfois sous un nom hashé
  * dans Connect — mais il ne doit jouer QUE pour l'enceinte par défaut :
@@ -21,7 +40,9 @@ export function resolveSpeakerDevice<T extends DeviceLike>(
 ): T | undefined {
     const lower = speakerName.toLowerCase();
     return (
-        devices.find((d) => d.name?.toLowerCase() === lower) ??
+        devices.find(
+            (d) => d.id === speakerName || d.name?.toLowerCase() === lower,
+        ) ??
         devices.find((d) => d.name?.toLowerCase().includes(lower)) ??
         (() => {
             if (!opts.avrFallback) return undefined;

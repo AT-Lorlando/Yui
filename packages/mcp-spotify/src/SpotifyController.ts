@@ -10,6 +10,11 @@ export interface PlaylistSummary {
 }
 import SpotifyWebApi from 'spotify-web-api-node';
 import Logger from './logger';
+import {
+    SONO_NAME,
+    readableDeviceName,
+    resolveSpeakerDevice,
+} from './resolveDevice';
 
 export class SpotifyController {
     constructor(private api: SpotifyWebApi) {}
@@ -155,9 +160,21 @@ export class SpotifyController {
         Logger.debug('Skipped to previous track');
     }
 
+    /** Volume de l'appareil actif ; rien ne joue → celui de la Sono. */
     async setVolume(percent: number): Promise<void> {
         const vol = Math.max(0, Math.min(100, Math.round(percent)));
-        await this.api.setVolume(vol);
+        try {
+            await this.api.setVolume(vol);
+        } catch (err: any) {
+            if (err?.statusCode !== 404) throw err;
+            const sono = resolveSpeakerDevice(
+                await this.getDevices(),
+                SONO_NAME,
+                { avrFallback: true },
+            );
+            if (!sono?.id) throw err;
+            await this.api.setVolume(vol, { device_id: sono.id });
+        }
         Logger.debug(`Volume set to ${vol}%`);
     }
 
@@ -328,7 +345,10 @@ export class SpotifyController {
             repeat: state.repeat_state,
             device: state.device
                 ? {
-                      name: state.device.name,
+                      name: readableDeviceName(
+                          state.device.name,
+                          state.device.type,
+                      ),
                       type: state.device.type,
                       volume: state.device.volume_percent,
                   }
@@ -338,7 +358,10 @@ export class SpotifyController {
 
     async getDevices(): Promise<SpotifyApi.UserDevice[]> {
         const result = await this.api.getMyDevices();
-        return result.body.devices;
+        return result.body.devices.map((d) => ({
+            ...d,
+            name: readableDeviceName(d.name, d.type),
+        }));
     }
 
     /**

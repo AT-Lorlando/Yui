@@ -32,9 +32,9 @@ const TOOLS = [
     {
         name: 'wiim_volume',
         description:
-            "Règle le volume de l'enceinte WiiM — local et universel, marche " +
-            'quelle que soit la source. percent = absolu, delta = relatif ' +
-            '("monte un peu le son" → delta 10).',
+            "Volume de l'enceinte WiiM (la Sono) pour une source AUTRE que " +
+            'Spotify (Tidal, AirPlay, Bluetooth, radio). Musique Spotify → ' +
+            'set_volume. percent = absolu, delta = relatif.',
         inputSchema: {
             type: 'object' as const,
             properties: {
@@ -60,8 +60,9 @@ const TOOLS = [
     {
         name: 'wiim_playback',
         description:
-            'Transport WiiM, toutes sources : pause, reprise, bascule, ' +
-            'piste suivante/précédente, stop.',
+            'Transport WiiM pour une source AUTRE que Spotify : pause, ' +
+            'reprise, bascule, piste suivante/précédente, stop. Musique ' +
+            'Spotify → pause_music, play_music, next_track, previous_track.',
         inputSchema: {
             type: 'object' as const,
             properties: {
@@ -99,8 +100,10 @@ const server = new Server(
     { capabilities: { tools: {} } },
 );
 
+// Sans adresse, chaque appel échouerait : ne rien proposer évite que le LLM
+// choisisse wiim_volume plutôt que le volume Spotify.
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: TOOLS,
+    tools: WIIM_IP ? TOOLS : [],
 }));
 
 const ACTION_CMDS: Record<string, string> = {
