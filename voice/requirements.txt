@@ -5,6 +5,7 @@ numpy==2.2.5
 requests==2.32.3
 websockets==15.0.1            # DebugHub (/debug)
 webrtcvad==2.0.10             # VAD
+setuptools<81                 # webrtcvad importe pkg_resources, retiré des versions récentes
 openwakeword==0.4.0           # wake word (yui.onnx + backbones bundlés)
 onnxruntime==1.24.1
 speexdsp-ns==0.1.2            # suppression de bruit du wake (optionnel, repli sans)
