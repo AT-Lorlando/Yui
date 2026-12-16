@@ -611,8 +611,20 @@ class _SpeakHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _drain(self, length: int) -> None:
+        """Lit (borné) un corps refusé : fermer sans le lire coupe la connexion
+        du client, qui voit « broken pipe » au lieu du code d'erreur."""
+        left = min(length, 4 * TRANSCRIBE_MAX_S * 16000 * 2)
+        while left > 0:
+            data = self.rfile.read(min(left, 65536))
+            if not data:
+                return
+            left -= len(data)
+
     def _transcribe(self) -> None:
         if _transcriber is None:
+            length = self.headers.get("Content-Length", "0")
+            self._drain(int(length) if length.isdigit() else 0)
             return self._reply_json(503, {"error": "transcriber not ready"})
         try:
             length = int(self.headers.get("Content-Length", 0))
@@ -621,6 +633,7 @@ class _SpeakHandler(BaseHTTPRequestHandler):
         if length <= 0 or length % 2:
             return self._reply_json(400, {"error": "body must be int16 PCM, 16 kHz mono"})
         if length > TRANSCRIBE_MAX_S * 16000 * 2:
+            self._drain(length)
             return self._reply_json(413, {"error": f"audio longer than {TRANSCRIBE_MAX_S}s"})
         raw = self.rfile.read(length)
         audio = np.frombuffer(raw, dtype=np.int16)

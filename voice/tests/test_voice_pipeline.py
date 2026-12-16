@@ -22,6 +22,9 @@ os.environ.setdefault("CONVERSATION_WINDOW_S", "2")
 os.environ["TTS_PORT"] = "18971"
 os.environ["SPEAK_PORT"] = "18972"
 os.environ["TTS_SPEAKER"] = "__aucune_enceinte__"
+# Les enregistrements des tests ne vont ni dans data/ ni dans le dépôt.
+_TMP = tempfile.mkdtemp(prefix="yui-voice-tests-")
+os.environ["AUDIO_DEBUG_DIR"] = os.path.join(_TMP, "audio-debug")
 
 PASS = 0
 
@@ -127,6 +130,7 @@ def test_barge_in_and_conversation():
     import server
 
     # Neutraliser les effets de bord
+    server._WAKE_WAV_DIR = os.path.join(_TMP, "wakes")
     server.play_chime = lambda: None
     orders: list[str] = []
 
