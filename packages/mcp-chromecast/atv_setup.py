@@ -15,7 +15,7 @@ import sys
 
 from androidtvremote2 import AndroidTVRemote
 
-HOST = os.environ.get("CHROMECAST_HOST", "10.0.0.140")
+HOST = os.environ.get("CHROMECAST_HOST", "10.0.30.188")
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("YUI_DATA_DIR") or os.path.join(
     SCRIPT_DIR, "..", "..", "data"

@@ -71,7 +71,7 @@ const TV_CONFIG_FILE = 'smartthings-tv.json';
 const CAST_INPUT = process.env.TV_CAST_INPUT?.trim() || 'HDMI3';
 const DEFAULT_TV_CONFIG: TvConfig = {
     mac: 'D0:D0:03:30:48:4B',
-    ip: '10.0.0.133',
+    ip: '10.0.30.186',
     chromecastInput: CAST_INPUT,
     inputs: {
         [CAST_INPUT]: 'Shield',

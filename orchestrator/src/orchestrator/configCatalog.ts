@@ -124,7 +124,7 @@ export const INTEGRATIONS_CATALOG: Record<string, CatalogKey[]> = {
         secret('MIKROTIK_PASS', 'Mot de passe MikroTik'),
     ],
     'mcp-hue': [
-        { key: 'GOVEE_IP', label: 'IP lampe Govee', example: '10.0.0.199' },
+        { key: 'GOVEE_IP', label: 'IP lampe Govee', example: '10.0.30.199' },
         { key: 'GOVEE_NAME', label: 'Nom Govee', example: 'Govee Ambiance' },
         { key: 'GOVEE_ROOM', label: 'Pièce Govee', example: 'Salon' },
         {
@@ -140,7 +140,7 @@ export const INTEGRATIONS_CATALOG: Record<string, CatalogKey[]> = {
         {
             key: 'GOVEE_DEVICES',
             label: 'Plusieurs Govee (JSON, remplace les champs ci-dessus)',
-            example: '[{"ip":"10.0.0.199","name":"Govee Ambiance"}]',
+            example: '[{"ip":"10.0.30.199","name":"Govee Ambiance"}]',
         },
     ],
     'mcp-spotify': [
@@ -164,30 +164,30 @@ export const INTEGRATIONS_CATALOG: Record<string, CatalogKey[]> = {
         secret('SPOTIFY_REFRESH_TOKEN', 'Refresh token Spotify'),
     ],
     'mcp-wiim': [
-        { key: 'WIIM_IP', label: 'IP enceinte WiiM', example: '10.0.0.134' },
+        { key: 'WIIM_IP', label: 'IP enceinte WiiM', example: '10.0.30.196' },
     ],
     'mcp-chromecast': [
         {
             key: 'CHROMECAST_HOST',
             label: 'IP Chromecast / Google TV',
-            example: '10.0.0.140',
+            example: '10.0.30.188',
         },
         {
             key: 'ATV_ADB_HOST',
             label: 'Shield en ADB réseau (ip:port)',
-            example: '10.0.0.190:5555',
+            example: '10.0.30.190:5555',
         },
         {
             key: 'SMARTTHINGS_TV_IP',
             label: 'IP TV Samsung',
-            example: '10.0.0.133',
+            example: '10.0.30.186',
         },
         {
             key: 'SMARTTHINGS_TV_MAC',
             label: 'MAC TV (WoL)',
             example: 'AA:BB:CC:DD:EE:FF',
         },
-        { key: 'FULLY_IP', label: 'IP de Fully Kiosk', example: '10.0.0.140' },
+        { key: 'FULLY_IP', label: 'IP de Fully Kiosk', example: '10.0.30.190' },
         { key: 'FULLY_PORT', label: 'Port de Fully Kiosk', example: '2323' },
         {
             key: 'DASHBOARD_URL',

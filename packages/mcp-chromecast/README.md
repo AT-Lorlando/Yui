@@ -1,7 +1,7 @@
 # @yui/mcp-chromecast
 
 Contrôle de la TV du salon via le **Chromecast with Google TV** (`CHROMECAST_HOST`, défaut
-`10.0.0.140`) : lancement d'apps de streaming, affichage du dashboard (Fully Kiosk), fonds
+`10.0.30.188`) : lancement d'apps de streaming, affichage du dashboard (Fully Kiosk), fonds
 d'écran / vidéos, et préparation de la TV (allumage + HDMI3).
 
 Chaque commande de cast **prépare d'abord la TV** : Wake-on-LAN + bascule sur HDMI3 (l'entrée
@@ -68,7 +68,7 @@ Idempotent : si un cert appairé fonctionne déjà, il ne fait rien. Le cert ét
 
 | Var | Défaut | Rôle |
 | --- | --- | --- |
-| `CHROMECAST_HOST` | `10.0.0.140` | IP de la Google TV (cast **et** Android TV Remote) |
+| `CHROMECAST_HOST` | `10.0.30.188` | IP de la Google TV (cast **et** Android TV Remote) |
 | `CHROMECAST_PORT` | `8009` | Port Cast SDK |
 | `FULLY_PACKAGE` | `de.ozerov.fully` | Package de l'app Fully à lancer (voie 2) |
 | `DASHBOARD_URL` | `http://<HOST>:3000/dashboard` | URL du dashboard (voie 3, Remote Admin) |

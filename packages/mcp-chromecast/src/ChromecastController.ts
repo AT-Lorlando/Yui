@@ -7,7 +7,7 @@ import { parsePackages } from './shieldApps';
 
 const CAST_SCRIPT = path.join(__dirname, '..', 'cast.py');
 const ATV_SCRIPT = path.join(__dirname, '..', 'atv_launch.py');
-const HOST = process.env.CHROMECAST_HOST ?? '10.0.0.140';
+const HOST = process.env.CHROMECAST_HOST ?? '10.0.30.188';
 const PORT = '8009';
 // Fully tourne sur la Google TV (= même appareil que le Chromecast). On la lance
 // via le protocole Android TV Remote (cert/clé appairés une fois), pas via ADB
@@ -25,7 +25,7 @@ const DISNEY_PACKAGE = 'com.disney.disneyplus';
 
 // ── Lancement d'apps sur l'Android TV ────────────────────────────────────────
 // Deux transports, du plus fiable au moins fiable :
-//   1. ADB réseau (ATV_ADB_HOST, ex "10.0.0.190:5555" — Shield) : déterministe,
+//   1. ADB réseau (ATV_ADB_HOST, ex "10.0.30.190:5555" — Shield) : déterministe,
 //      vrai code retour, deep-link n'importe quelle app.
 //   2. Android TV Remote v2 (runAtv) : repli — le protocole marche partout mais
 //      le dongle Google TV s'est mis à ignorer silencieusement les lancements.
