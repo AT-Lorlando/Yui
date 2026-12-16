@@ -11,6 +11,11 @@ import { migrateLegacyActions } from './legacyActions';
 import type { PresenceState } from './presence';
 import { logActivity } from './activityLog';
 import { animationManager } from './animation/animationManager';
+import {
+    createPressTracker,
+    pressFromButtonEvent,
+    type LastPress,
+} from './remotePress';
 
 /**
  * Hue v2 SSE watcher — dispatches remote button/dial events to scenes & tools.
@@ -39,7 +44,12 @@ interface ButtonResource {
 interface DeviceResource {
     id: string;
     metadata?: { name?: string };
-    product_data?: { product_name?: string };
+    product_data?: { product_name?: string; model_id?: string };
+}
+
+interface DevicePowerResource {
+    owner: { rid: string };
+    power_state?: { battery_level?: number };
 }
 
 interface RoomResource {
@@ -55,6 +65,8 @@ interface HueEvent {
         type: string;
         button?: { last_event?: string; button_report?: { event?: string } };
         on?: { on?: boolean };
+        owner?: { rid: string };
+        power_state?: { battery_level?: number };
         relative_rotary?: {
             last_event?: {
                 action?: string;
@@ -115,8 +127,12 @@ export type RemotesConfig = Record<string, DeviceConfig>;
 export interface RemoteDeviceInfo {
     name: string;
     productName: string;
+    /** Référence Signify (`RDM002`, `RWL022`…) : l'app en tire le bon schéma. */
+    modelId?: string;
     buttonCount: number;
     hasDial: boolean;
+    /** Pile en %, absente si le bridge ne la donne pas. */
+    batteryLevel?: number;
 }
 
 export interface RemotesSnapshot {
@@ -143,6 +159,8 @@ const lightRidName = new Map<string, string>(); // light uuid → nom de lampe
 const groupRidRoom = new Map<string, string>(); // grouped_light uuid → pièce
 const roomNames: string[] = []; // preserved with original casing
 const deviceCatalog = new Map<string, RemoteDeviceInfo>();
+const deviceRidName = new Map<string, string>(); // device uuid → nom de télécommande
+const presses = createPressTracker();
 let config: RemotesConfig = {};
 let stopRequested = false;
 let currentReq: ReturnType<typeof https.request> | null = null;
@@ -182,18 +200,27 @@ function loadConfig(): void {
 }
 
 async function buildResourceMaps(host: string, key: string): Promise<void> {
-    const [buttonsResp, rotariesResp, devicesResp, roomsResp, lightsResp] =
-        await Promise.all([
-            hueRequest(host, key, '/clip/v2/resource/button'),
-            hueRequest(host, key, '/clip/v2/resource/relative_rotary').catch(
-                () => ({ data: [] }),
-            ),
-            hueRequest(host, key, '/clip/v2/resource/device'),
-            hueRequest(host, key, '/clip/v2/resource/room'),
-            hueRequest(host, key, '/clip/v2/resource/light').catch(() => ({
-                data: [],
-            })),
-        ]);
+    const [
+        buttonsResp,
+        rotariesResp,
+        devicesResp,
+        roomsResp,
+        lightsResp,
+        powerResp,
+    ] = await Promise.all([
+        hueRequest(host, key, '/clip/v2/resource/button'),
+        hueRequest(host, key, '/clip/v2/resource/relative_rotary').catch(
+            () => ({ data: [] }),
+        ),
+        hueRequest(host, key, '/clip/v2/resource/device'),
+        hueRequest(host, key, '/clip/v2/resource/room'),
+        hueRequest(host, key, '/clip/v2/resource/light').catch(() => ({
+            data: [],
+        })),
+        hueRequest(host, key, '/clip/v2/resource/device_power').catch(() => ({
+            data: [],
+        })),
+    ]);
 
     const devs = new Map<string, DeviceResource>();
     for (const d of (devicesResp.data ?? []) as DeviceResource[]) {
@@ -244,6 +271,7 @@ async function buildResourceMaps(host: string, key: string): Promise<void> {
             deviceCatalog.set(info.deviceName, {
                 name: info.deviceName,
                 productName: dev?.product_data?.product_name ?? 'unknown',
+                modelId: dev?.product_data?.model_id,
                 buttonCount: info.controlId,
                 hasDial: false,
             });
@@ -263,9 +291,23 @@ async function buildResourceMaps(host: string, key: string): Promise<void> {
         }
     }
 
+    deviceRidName.clear();
+    for (const d of devs.values()) {
+        const name = d.metadata?.name;
+        if (name && deviceCatalog.has(name)) deviceRidName.set(d.id, name);
+    }
+    for (const p of (powerResp.data ?? []) as DevicePowerResource[]) {
+        setBattery(p.owner.rid, p.power_state?.battery_level);
+    }
+
     Logger.info(
         `[hue-remotes] resources: ${buttons.size} buttons, ${rotaries.size} rotaries, ${roomGroupId.size} rooms, ${deviceCatalog.size} devices`,
     );
+}
+
+function setBattery(deviceRid: string | undefined, level?: number): void {
+    const device = deviceCatalog.get(deviceRidName.get(deviceRid ?? '') ?? '');
+    if (device && typeof level === 'number') device.batteryLevel = level;
 }
 
 async function setRoomDimmingDelta(
@@ -576,6 +618,13 @@ function handleSseChunk(buffer: string, deps: HueRemotesDeps): string {
                             item.button?.button_report?.event ??
                             item.button?.last_event;
                         if (!action) continue;
+                        const press = pressFromButtonEvent(action);
+                        if (press)
+                            presses.record(
+                                info.deviceName,
+                                info.controlId,
+                                press,
+                            );
                         if (action === 'short_release') {
                             dispatchShortPress(
                                 info.deviceName,
@@ -597,6 +646,11 @@ function handleSseChunk(buffer: string, deps: HueRemotesDeps): string {
                                 deps,
                             );
                         }
+                    } else if (item.type === 'device_power') {
+                        setBattery(
+                            item.owner?.rid,
+                            item.power_state?.battery_level,
+                        );
                     } else if (item.type === 'light') {
                         const name = lightRidName.get(item.id);
                         if (name) {
@@ -623,6 +677,7 @@ function handleSseChunk(buffer: string, deps: HueRemotesDeps): string {
                         const dir = rep?.rotation?.direction;
                         const steps = rep?.rotation?.steps ?? 0;
                         if (!dir || steps <= 0) continue;
+                        presses.record(info.deviceName, 'dial', 'turn');
                         void dispatchDial(info.deviceName, dir, steps, deps);
                     }
                 }
@@ -697,6 +752,11 @@ export function getRemotesSnapshot(): RemotesSnapshot {
         rooms: [...roomNames].sort(),
         config,
     };
+}
+
+/** Dernier geste physique, toutes télécommandes confondues. */
+export function getLastRemotePress(): LastPress | null {
+    return presses.last();
 }
 
 function cleanActionList(raw: any): RemoteAction[] {

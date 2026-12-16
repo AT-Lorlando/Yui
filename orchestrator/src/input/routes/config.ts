@@ -22,6 +22,7 @@ import {
     saveIrrigationConfig,
 } from '../../orchestrator/irrigationConfig';
 import {
+    getLastRemotePress,
     getRemotesSnapshot,
     saveRemotesConfig,
 } from '../../orchestrator/hueRemotes';
@@ -462,6 +463,10 @@ export function configRoutes(
 
     r.get('/remotes/hue', requireAuth, (_req: any, res: any) => {
         res.json(getRemotesSnapshot());
+    });
+
+    r.get('/remotes/hue/last-press', requireAuth, (_req: any, res: any) => {
+        res.json({ press: getLastRemotePress() });
     });
 
     r.put('/remotes/hue', requireAuth, (req: any, res: any) => {
