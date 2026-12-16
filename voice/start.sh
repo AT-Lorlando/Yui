@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Charge voice/.env (env.sh, sans évaluation shell), attend XTTS + orchestrateur, puis lance le pipeline voix.
+# Charge voice/.env (env.sh, sans évaluation shell), attend le moteur TTS + orchestrateur, puis lance le pipeline voix.
 set -e
 cd "$(dirname "$0")"            # voice/
 source ./env.sh && load_env ./.env   # CUDA_VISIBLE_DEVICES posé avant torch
@@ -22,7 +22,7 @@ wait_for() {
     log_json "dependency ready" "$name"
 }
 
-wait_for "XTTS server"  "http://localhost:${XTTS_PORT:-18770}/health"
+wait_for "TTS server"  "http://localhost:${XTTS_PORT:-18770}/health"
 wait_for "Orchestrator" "http://localhost:${ORCHESTRATOR_PORT:-4000}/health"
 
 log_json "starting voice server" "satellite"

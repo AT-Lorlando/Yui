@@ -31,7 +31,7 @@ Yui est une assistante vocale locale qui contrôle l'appartement via commande vo
                          │  Search (Tavily, externe)    │
                          └─────────────────────────────┘
                                   │ réponse texte → TTS
-                         [XTTS v2] ──► [Google Home Max "Salon"]
+                         [Pocket TTS] ► [Google Home Max "Salon"]
 
       [App Nuxt (mobile/, submodule) :3000] ── UI web + mobile (proxy → :4000)
 ```
@@ -43,7 +43,7 @@ Le **Raspberry Pi** n'est qu'un micro réseau : un service systemd streame l'aud
 | Composant         | Technologie                                                   |
 | ----------------- | ------------------------------------------------------------- |
 | Orchestrateur     | Node.js / TypeScript                                          |
-| Voice pipeline    | Python (OpenWakeWord, webrtcvad, faster-whisper, XTTS v2)     |
+| Voice pipeline    | Python (OpenWakeWord, webrtcvad, faster-whisper, Pocket TTS)  |
 | Outils domotiques | MCP (Model Context Protocol)                                  |
 | App web/mobile    | Nuxt + Capacitor (`mobile/`, **submodule git**)              |
 | LLM               | API OpenAI-compatible (llama-server local ; Deepseek possible)|

@@ -22,4 +22,5 @@ prompts/*
 
 # venvs Python de la voix (voice/setup-venv.sh)
 voice/.venv
+voice/.venv-pocket
 voice/.venv-xtts

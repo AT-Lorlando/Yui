@@ -48,7 +48,7 @@ import speech_state
 from stt_filter import hallucination_reason
 from text_utils import contains_trigger, find_sentence_end, strip_trigger
 import tts as tts_mod
-from tts import generate_tts, play_audio_blocking, play_chime
+from tts import Speech, play_audio_blocking, play_chime, play_speeches
 
 log = logging.getLogger("yui-voice-server")
 
@@ -191,30 +191,14 @@ def _post_order(text: str, reset_convo: bool = False) -> None:
 
     play_queue: _queue.Queue = _queue.Queue()
 
-    class _Slot:
-        def __init__(self):
-            self._q: _queue.Queue = _queue.Queue(maxsize=1)
-
-        def put(self, val):
-            self._q.put(val)
-
-        def get(self):
-            return self._q.get()
-
-    def _tts_worker(sentence: str, slot: _Slot) -> None:
-        try:
-            slot.put(generate_tts(sentence))
-        except Exception as e:
-            log.error(f"TTS error (chars={len(sentence)}): {e}")
-            slot.put(None)
+    # Posé quand la lecture rend la main : le LLM peut encore écrire la suite
+    # d'une réponse coupée, inutile de la synthétiser.
+    finished = threading.Event()
 
     def _flush(sentence: str) -> None:
         sentence = sentence.strip()
-        if not sentence:
-            return
-        slot = _Slot()
-        play_queue.put(slot)
-        threading.Thread(target=_tts_worker, args=(sentence, slot), daemon=True).start()
+        if sentence and not finished.is_set():
+            play_queue.put(Speech(sentence))
 
     def _sse_reader() -> None:
         buf = ""
@@ -277,84 +261,43 @@ def _post_order(text: str, reset_convo: bool = False) -> None:
     _order_t0 = time.time()
     try:
         if TTS_GAPLESS:
-            _play_gapless(play_queue)
+            play_speeches(
+                _speeches(play_queue), _stop_event,
+                on_first=lambda: log.info(
+                    f"[timing] premier audio prêt {time.time() - _order_t0:.2f}s après l'ordre"),
+            )
         else:
-            _play_per_sentence(play_queue)
+            for speech in _speeches(play_queue):
+                play_audio_blocking(speech.wav(_stop_event), "audio/wav", _stop_event)
     finally:
+        finished.set()
+        _cancel_pending(play_queue)
         _speaking.clear()
         # Fenêtre conversation : on peut enchaîner sans re-dire le wake word.
         _conversation_mode_until = time.time() + CONVERSATION_WINDOW_S
 
 
-def _play_per_sentence(play_queue: _queue.Queue) -> None:
-    """Ancien mode : un play_media par phrase (repli du gapless)."""
-    while True:
-        if _stop_event.is_set():
-            break
+def _speeches(play_queue: _queue.Queue):
+    """Phrases de la réponse dans l'ordre, jusqu'à la fin ou l'interruption."""
+    while not _stop_event.is_set():
         try:
-            item = play_queue.get(timeout=0.1)
+            speech = play_queue.get(timeout=0.1)
         except _queue.Empty:
             continue
-        if item is None:
-            break  # SSE reader sentinel
-        if _stop_event.is_set():
-            break
-        result = item.get()  # blocks until TTS is ready
-        if result is None:
-            continue
-        audio, mime = result
-        play_audio_blocking(audio, mime, _stop_event)
-        if _stop_event.is_set():
-            break
+        if speech is None:      # fin de la réponse
+            return
+        yield speech
 
 
-def _play_gapless(play_queue: _queue.Queue) -> None:
-    """Une seule session cast : les phrases sont décodées en PCM et poussées
-    dans un flux continu — plus de trou entre les phrases, démarrage dès la
-    première phrase prête."""
-    from tts import open_stream, start_stream_cast, wait_stream_end, wav_to_pcm
-
-    stream = None
-    fell_back = False
+def _cancel_pending(play_queue: _queue.Queue) -> None:
+    """Réponse coupée : les phrases en attente ne doivent pas occuper le moteur."""
     while True:
-        if _stop_event.is_set():
-            break
         try:
-            item = play_queue.get(timeout=0.1)
+            speech = play_queue.get_nowait()
         except _queue.Empty:
-            continue
-        if item is None:
-            break  # SSE reader sentinel
-        result = item.get()  # blocks until TTS is ready
-        if result is None or _stop_event.is_set():
-            continue
-        audio, mime = result
-        if fell_back:
-            play_audio_blocking(audio, mime, _stop_event)
-            continue
-        try:
-            pcm, rate = wav_to_pcm(audio)
-        except Exception as e:
-            log.error(f"wav decode failed ({e}) — fallback per-sentence")
-            fell_back = True
-            play_audio_blocking(audio, mime, _stop_event)
-            continue
-        if stream is None:
-            log.info(f"[timing] premier audio prêt {time.time() - _order_t0:.2f}s après l'ordre")
-            stream, url = open_stream(rate)
-            stream.push(pcm)
-            if not start_stream_cast(url):
-                stream.close()
-                stream = None
-                fell_back = True
-                play_audio_blocking(audio, mime, _stop_event)
-                continue
-        else:
-            stream.push_gap()
-            stream.push(pcm)
-    if stream is not None:
-        stream.close()
-        wait_stream_end(stream, _stop_event)
+            return
+        if speech is not None:
+            speech.cancel()
 
 
 # ---------------------------------------------------------------------------

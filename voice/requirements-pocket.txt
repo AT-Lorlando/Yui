@@ -1,0 +1,8 @@
+# Serveur Pocket TTS (yui-tts : voice/pocket_engine.py) — Python 3.12, venv
+# voice/.venv-pocket, processeur seulement (aucun GPU). Installer :
+# voice/setup-venv.sh pocket. Versions = celles mesurées le 16/12/2026.
+--extra-index-url https://download.pytorch.org/whl/cpu
+pocket-tts==4.0.1
+torch==2.16.0+cpu
+tokenizers==0.22.2            # la 1.0 casse pocket-tts 4.0.1 (get_vocab_size)
+numpy==2.5.5

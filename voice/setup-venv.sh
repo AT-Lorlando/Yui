@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Crée (ou met à jour) les deux venvs Python de la voix, à côté des scripts :
-#   voice/.venv       — serveur voix (server.py), Python 3.12, requirements.txt
-#   voice/.venv-xtts  — moteur XTTS (tts_engine.py), Python 3.11, requirements-xtts.txt
-# Emplacements surchargeables : VOICE_VENV / XTTS_VENV (aussi lus par start.sh
-# et start-tts.sh). Idempotent : relancer après un changement de requirements.
+# Crée (ou met à jour) les venvs Python de la voix, à côté des scripts :
+#   voice/.venv         — serveur voix (server.py), Python 3.12, requirements.txt
+#   voice/.venv-pocket  — Pocket TTS (pocket_engine.py), Python 3.12, requirements-pocket.txt
+#   voice/.venv-xtts    — XTTS, moteur de secours (tts_engine.py), Python 3.11, requirements-xtts.txt
+# Emplacements surchargeables : VOICE_VENV / POCKET_VENV / XTTS_VENV (aussi lus
+# par start.sh et start-tts.sh). Idempotent : relancer après un changement de requirements.
 #
-#   voice/setup-venv.sh            # les deux
+#   voice/setup-venv.sh            # serveur voix + Pocket TTS
 #   voice/setup-venv.sh voice      # serveur voix seulement
-#   voice/setup-venv.sh xtts       # XTTS seulement
+#   voice/setup-venv.sh pocket     # Pocket TTS seulement
+#   voice/setup-venv.sh xtts       # XTTS (secours) seulement
 set -euo pipefail
 cd "$(dirname "$0")"
 
 VOICE_VENV="${VOICE_VENV:-$PWD/.venv}"
+POCKET_VENV="${POCKET_VENV:-$PWD/.venv-pocket}"
 XTTS_VENV="${XTTS_VENV:-$PWD/.venv-xtts}"
 what="${1:-all}"
 
@@ -34,9 +37,13 @@ make_venv() {     # make_venv <dir> <python> <requirements>
 
 if [[ "$what" == "all" || "$what" == "voice" ]]; then
     make_venv "$VOICE_VENV" "$(pick_python python3.12 python3)" requirements.txt
-    "$VOICE_VENV/bin/python" -c "import ctranslate2, openwakeword, pychromecast; print('[setup-venv] voix OK — GPU CUDA pour Whisper :', ctranslate2.get_cuda_device_count())"
+    "$VOICE_VENV/bin/python" -c "import ctranslate2, openwakeword, pychromecast, webrtcvad; print('[setup-venv] voix OK — GPU CUDA pour Whisper :', ctranslate2.get_cuda_device_count())"
 fi
-if [[ "$what" == "all" || "$what" == "xtts" ]]; then
+if [[ "$what" == "all" || "$what" == "pocket" ]]; then
+    make_venv "$POCKET_VENV" "$(pick_python python3.12 python3)" requirements-pocket.txt
+    "$POCKET_VENV/bin/python" -c "import pocket_tts, torch; print('[setup-venv] Pocket TTS OK — torch', torch.__version__)"
+fi
+if [[ "$what" == "xtts" ]]; then
     make_venv "$XTTS_VENV" "$(pick_python python3.11)" requirements-xtts.txt
     "$XTTS_VENV/bin/python" -c "import torch, TTS; print('[setup-venv] XTTS OK — CUDA :', torch.cuda.is_available())"
 fi

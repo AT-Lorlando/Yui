@@ -1,8 +1,9 @@
 """
-TTS module — XTTS v2 only.
+TTS module — client du moteur de voix (Pocket TTS, ou XTTS en secours).
 
 Provides:
-  generate_tts(text)           → (audio_bytes, mime_type)
+  Speech(text)                 → phrase synthétisée, lisible au fil de l'eau
+  play_speeches(…)             → lit des phrases à la suite dans un seul flux
   speak(text)                  → simple cast (used by /speak scheduler endpoint)
   play_audio_blocking(…)       → cast + block + stop_event support (used by pipeline)
   play_chime()                 → non-blocking trigger confirmation sound
@@ -44,7 +45,7 @@ from config import (
 
 log = logging.getLogger("voice")
 
-# ── TTS generation — XTTS v2 ─────────────────────────────────────────────────
+# ── TTS generation ─────────────────────────────────────────────────────────
 
 # Réglages TTS live (page /debug) — injectés par server.py ; None = env only.
 _tuning = None
@@ -70,17 +71,107 @@ def _tts_params() -> tuple[float, str, str]:
     return speed, speaker, wav
 
 
-def generate_tts(text: str) -> tuple[bytes, str]:
-    """Call the local XTTS server and return (wav_bytes, 'audio/wav')."""
+def _tts_payload(text: str) -> dict:
     speed, speaker, speaker_wav = _tts_params()
-    payload: dict = {"text": text, "language": "fr", "speed": speed}
+    payload: dict = {"text": text, "language": "fr", "speed": speed, "stream": True}
     if speaker_wav:
         payload["speaker_wav"] = speaker_wav
     else:
         payload["speaker"] = speaker
-    resp = requests.post(XTTS_SERVER_URL, json=payload, timeout=30)
-    resp.raise_for_status()
-    return resp.content, "audio/wav"
+    return payload
+
+
+class Speech:
+    """Une phrase en cours de synthèse, lisible au fil de l'eau.
+
+    Mise en file à la construction (`_synth_loop`). `chunks()` rend le PCM à
+    mesure qu'il arrive ; `wav()` attend la fin (repli one-shot). Un moteur qui
+    ne sait pas streamer (XTTS) rend un WAV entier : un seul morceau. Une phrase
+    en échec est vide — elle est journalisée et sautée. `cancel()` raccroche, ce
+    qui arrête la génération côté moteur."""
+
+    def __init__(self, text: str):
+        self.rate = 24000
+        self._parts: list[np.ndarray] = []
+        self._done = False
+        self._cancelled = False
+        self._cond = threading.Condition()
+        _synth_queue.put((self, text))
+
+    def _add(self, pcm: np.ndarray) -> None:
+        with self._cond:
+            self._parts.append(pcm)
+            self._cond.notify_all()
+
+    def _run(self, text: str) -> None:
+        resp = None
+        try:
+            if self._cancelled:
+                return
+            resp = requests.post(XTTS_SERVER_URL, json=_tts_payload(text), timeout=30, stream=True)
+            if resp.status_code == 422:     # rien à prononcer (emoji seul)
+                return
+            resp.raise_for_status()
+            if not resp.headers.get("Content-Type", "").startswith("audio/pcm"):
+                pcm, self.rate = wav_to_pcm(resp.content)
+                self._add(pcm)
+                return
+            self.rate = int(resp.headers.get("X-Sample-Rate", "24000"))
+            rest = b""
+            for data in resp.iter_content(chunk_size=3840):
+                if self._cancelled:
+                    return
+                data = rest + data
+                rest = data[len(data) // 2 * 2 :]
+                self._add(np.frombuffer(data[: len(data) // 2 * 2], dtype="<i2").astype(np.int16))
+        except Exception as e:
+            if not self._cancelled:
+                log.error(f"TTS error (chars={len(text)}): {e}")
+        finally:
+            if resp is not None:
+                resp.close()
+            with self._cond:
+                self._done = True
+                self._cond.notify_all()
+
+    def chunks(self, stop: threading.Event | None = None):
+        i = 0
+        while True:
+            with self._cond:
+                while i >= len(self._parts) and not self._done:
+                    if stop is not None and stop.is_set():
+                        return
+                    self._cond.wait(0.05)
+                if i >= len(self._parts):
+                    return
+                pcm = self._parts[i]
+            i += 1
+            yield pcm
+
+    def wav(self, stop: threading.Event | None = None) -> bytes:
+        parts = list(self.chunks(stop))
+        buf = io.BytesIO()
+        sf.write(buf, np.concatenate(parts) if parts else np.zeros(0, np.int16),
+                 self.rate, format="WAV", subtype="PCM_16")
+        return buf.getvalue()
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+
+# Le moteur ne génère qu'une phrase à la fois : une seule file, dans l'ordre —
+# la 2e phrase ne passe jamais devant la 1re, et une phrase annulée avant son
+# tour ne coûte rien.
+_synth_queue: "queue.Queue[tuple[Speech, str]]" = queue.Queue()
+
+
+def _synth_loop() -> None:
+    while True:
+        speech, text = _synth_queue.get()
+        speech._run(text)
+
+
+threading.Thread(target=_synth_loop, daemon=True, name="tts-synth").start()
 
 
 # ── Flux gapless ─────────────────────────────────────────────────────────────
@@ -396,6 +487,68 @@ def wait_stream_end(
         pass
 
 
+def play_speeches(speeches, stop: threading.Event, cast=None, fallback: bool = True,
+                  on_first=None) -> bool:
+    """Lit des `Speech` à la suite dans UN flux, dès les premiers morceaux.
+
+    L'enceinte est lancée dans son propre thread : elle attend des données pour
+    démarrer, donc on continue de pousser le son pendant qu'elle se connecte.
+    Échec de lancement → `fallback` : chaque phrase est rejouée une par une.
+    Rend False si l'enceinte n'a pas pu lire le flux."""
+    stream: PcmStream | None = None
+    starter: threading.Thread | None = None
+    started: list[bool] = []
+    taken: list[Speech] = []
+    failed = False
+
+    def replay(sentences: list[Speech]) -> None:
+        for sp in sentences:
+            if fallback and not stop.is_set():
+                play_audio_blocking(sp.wav(stop), "audio/wav", stop)
+
+    for speech in speeches:
+        taken.append(speech)
+        if stop.is_set():
+            break
+        if failed:
+            replay([speech])
+            continue
+        first = True
+        for pcm in speech.chunks(stop):
+            if stop.is_set():
+                break
+            if stream is None:
+                if on_first:
+                    on_first()
+                stream, url = open_stream(speech.rate)
+                stream.push(pcm)
+                starter = threading.Thread(
+                    target=lambda: started.append(start_stream_cast(url, cast)), daemon=True)
+                starter.start()
+            else:
+                if first:
+                    stream.push_gap()
+                stream.push(pcm)
+            first = False
+        if started == [False]:
+            failed = True
+            stream.close()
+            replay(taken)
+
+    if stop.is_set():
+        for sp in taken:
+            sp.cancel()
+    if stream is None or failed:
+        return not failed
+    stream.close()
+    starter.join(timeout=12)
+    if started != [True]:
+        replay(taken)
+        return False
+    wait_stream_end(stream, stop, cast)
+    return True
+
+
 # ── Simple speak (used by the /speak scheduler endpoint) ─────────────────────
 
 def split_sentences(text: str) -> list[str]:
@@ -421,35 +574,18 @@ def _speak_on(text: str, name: str) -> None:
     if cast is None:
         log.warning(f"Speaker '{name}' unavailable — not speaking.")
         return
-    stop = threading.Event()  # jamais posé : lecture jusqu'au bout
-    stream = None
     try:
-        log.info(f"Speaking on '{name}': {text[:80]}…")
-        for sentence in split_sentences(text):
-            audio, _mime = generate_tts(sentence)
-            pcm, rate = wav_to_pcm(audio)
-            if stream is None:
-                stream, url = open_stream(rate)
-                stream.push(pcm)
-                if not start_stream_cast(url, cast):
-                    # Lecture ratée : on oublie l'enceinte pour la redécouvrir.
-                    with _extra_lock:
-                        _extra_casts.pop(name.lower(), None)
-                    log.warning(f"Stream cast on '{name}' failed — not speaking.")
-                    return
-            else:
-                stream.push_gap()
-                stream.push(pcm)
-        if stream is not None:
-            stream.close()  # idempotent ; refermé en finally
-            wait_stream_end(stream, stop, cast)
+        log.info(f"Speaking on '{name}': chars={len(text)}")
+        speeches = [Speech(x) for x in split_sentences(text)]
+        # Événement jamais posé : lecture jusqu'au bout.
+        if not play_speeches(speeches, threading.Event(), cast, fallback=False):
+            log.warning(f"Stream cast on '{name}' failed — not speaking.")
+            with _extra_lock:                       # oubliée, pour être redécouverte
+                _extra_casts.pop(name.lower(), None)
     except Exception as e:
         log.error(f"TTS/Cast error on '{name}': {e}")
         with _extra_lock:
             _extra_casts.pop(name.lower(), None)
-    finally:
-        if stream is not None:
-            stream.close()
 
 
 def speak(text: str, device: str | None = None) -> None:
@@ -472,29 +608,9 @@ def speak(text: str, device: str | None = None) -> None:
             time.sleep(0.2)
     speech_state.stop.clear()
     speech_state.speaking.set()
-    stream = None
     try:
         log.info(f"Speaking: chars={len(text)}")
-        for sentence in split_sentences(text):
-            if speech_state.stop.is_set():
-                break
-            audio, _mime = generate_tts(sentence)
-            pcm, rate = wav_to_pcm(audio)
-            if stream is None:
-                stream, url = open_stream(rate)
-                stream.push(pcm)
-                if not start_stream_cast(url):
-                    # Repli one-shot (ancien comportement), interruptible.
-                    stream.close()
-                    stream = None
-                    play_audio_blocking(audio, "audio/wav", speech_state.stop)
-                    continue
-            else:
-                stream.push_gap()
-                stream.push(pcm)
-        if stream is not None:
-            stream.close()
-            wait_stream_end(stream, speech_state.stop)
+        play_speeches([Speech(x) for x in split_sentences(text)], speech_state.stop)
     except Exception as e:
         log.error(f"TTS/Cast error: {e}")
     finally:

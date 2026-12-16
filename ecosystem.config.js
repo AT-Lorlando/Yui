@@ -12,7 +12,7 @@ module.exports = {
             // Seul l'orchestrateur définit LOG_DIR → les MCP spawné restent console-only.
         },
 
-        // ── TTS engine (XTTS v2) ────────────────────────────────────────────────
+        // ── TTS engine (Pocket TTS, XTTS en secours) ────────────────────────────
         {
             name: 'yui-tts',
             script: 'start-tts.sh',
