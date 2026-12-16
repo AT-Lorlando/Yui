@@ -30,6 +30,8 @@ export interface MessageMeta {
     headers: Record<string, string>;
 }
 
+const labelKey = (name: string) => name.normalize('NFC').toLowerCase();
+
 export class GmailClient {
     private gmail: gmail_v1.Gmail;
 
@@ -426,16 +428,21 @@ export class GmailClient {
         return `Email ${messageId} marqué comme non lu.`;
     }
 
-    /** Id d'un label par son nom, créé s'il n'existe pas (cache process). */
+    /**
+     * Id d'un label par son nom, créé s'il n'existe pas (cache process).
+     * Gmail refuse deux labels qui ne diffèrent que par la casse : sans cette
+     * comparaison, « Gitguardian » échouait toujours face à « GitGuardian ».
+     */
     private labelIds = new Map<string, string>();
     async ensureLabel(name: string): Promise<string> {
-        const cached = this.labelIds.get(name);
+        const key = labelKey(name);
+        const cached = this.labelIds.get(key);
         if (cached) return cached;
         const res = await this.gmail.users.labels.list({ userId: 'me' });
         for (const l of res.data.labels ?? []) {
-            if (l.name && l.id) this.labelIds.set(l.name, l.id);
+            if (l.name && l.id) this.labelIds.set(labelKey(l.name), l.id);
         }
-        const hit = this.labelIds.get(name);
+        const hit = this.labelIds.get(key);
         if (hit) return hit;
         const created = await this.gmail.users.labels.create({
             userId: 'me',
@@ -446,7 +453,7 @@ export class GmailClient {
             },
         });
         const id = created.data.id ?? '';
-        if (id) this.labelIds.set(name, id);
+        if (id) this.labelIds.set(key, id);
         Logger.info(`Label créé : ${name} (${id})`);
         return id;
     }
