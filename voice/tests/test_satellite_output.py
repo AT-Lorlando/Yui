@@ -1,0 +1,145 @@
+"""Sortie satellite : en mode satellite, toute la voix sort par le Pi, rien ailleurs."""
+import io
+import os
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+os.environ.setdefault("TTS_PORT", "18971")
+os.environ.setdefault("SPEAK_PORT", "18972")
+os.environ.setdefault("TTS_SPEAKER", "__aucune_enceinte__")
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+import soundfile as sf  # noqa: E402
+
+import tts  # noqa: E402
+
+
+class FakeSat:
+    """Lecteur du Pi factice : note les ordres, rend des états scriptés."""
+
+    def __init__(self):
+        self.ok, self.unknown = True, False
+        self.states: list[bool] = []
+        self.plays: list[str] = []
+        self.stops = 0
+
+    def play(self, url):
+        self.plays.append(url)
+        return self.ok
+
+    def stop(self):
+        self.stops += 1
+
+    def playing(self):
+        if self.unknown:
+            return None
+        return self.states.pop(0) if self.states else False
+
+
+class FakeSpeech:
+    rate = 24000
+
+    def __init__(self, text):
+        self.text = text
+
+    def chunks(self, stop=None):
+        yield np.full(2400, 500, dtype=np.int16)
+
+    def wav(self, stop=None):
+        return b""
+
+    def cancel(self):
+        pass
+
+
+class NoCast:
+    def __getattr__(self, name):
+        raise AssertionError(f"le Cast ne doit pas être utilisé ({name})")
+
+
+@pytest.fixture
+def sat(monkeypatch):
+    s = FakeSat()
+    monkeypatch.setattr(tts, "SATELLITE_MODE", True)
+    monkeypatch.setattr(tts, "_satellite", s)
+    monkeypatch.setattr(tts, "_cast", NoCast())
+    return s
+
+
+def closed_stream(pushed_s):
+    st = tts.PcmStream(24000)
+    st.pushed_s = pushed_s
+    st.close()
+    return st
+
+
+def test_start_uses_satellite(sat):
+    assert tts.start_stream_cast("http://u/stream.wav") is True
+    sat.ok = False
+    assert tts.start_stream_cast("http://v/stream.wav") is False
+    assert sat.plays == ["http://u/stream.wav", "http://v/stream.wav"]
+
+
+def test_wait_end_until_pi_idle(sat):
+    sat.states = [True, True, True, False]
+    t0 = time.time()
+    tts.wait_stream_end(closed_stream(0.2), threading.Event())
+    assert time.time() - t0 < 2
+    assert sat.states == [] and sat.stops == 1
+
+
+def test_wait_end_stop_event_stops_pi(sat):
+    sat.states = [True] * 100
+    st = tts.PcmStream(24000)
+    st.pushed_s = 5.0
+    stop = threading.Event()
+    threading.Timer(0.2, stop.set).start()
+    t0 = time.time()
+    tts.wait_stream_end(st, stop)
+    assert time.time() - t0 < 0.5
+    assert sat.stops >= 1
+
+
+def test_wait_end_pi_unknown_uses_duration(sat):
+    sat.unknown = True
+    t0 = time.time()
+    tts.wait_stream_end(closed_stream(0.3), threading.Event())
+    assert abs((time.time() - t0) - 1.3) < 0.3
+
+
+def test_play_audio_blocking_mp3_on_satellite(sat):
+    t = np.arange(int(44100 * 0.5)) / 44100
+    buf = io.BytesIO()
+    sf.write(buf, 0.3 * np.sin(2 * np.pi * 440 * t), 44100, format="MP3")
+    tts.play_audio_blocking(buf.getvalue(), "audio/mpeg", threading.Event())
+    assert len(sat.plays) == 1 and "/stream.wav" in sat.plays[0]
+    st = tts._current_stream
+    assert st.closed and abs(st.pushed_s - 0.5) < 0.06
+
+
+def test_satellite_down_is_silent_and_quick(sat, monkeypatch):
+    sat.ok = False
+    replays = []
+    monkeypatch.setattr(tts, "play_audio_blocking", lambda *a: replays.append(a))
+    t0 = time.time()
+    ok = tts.play_speeches(iter([FakeSpeech("Un."), FakeSpeech("Deux."), FakeSpeech("Trois.")]),
+                           threading.Event())
+    assert time.time() - t0 < 3
+    assert ok is False and replays == [] and len(sat.plays) == 1
+
+
+def test_speak_device_goes_to_satellite(sat, monkeypatch):
+    played = []
+    monkeypatch.setattr(tts, "Speech", FakeSpeech)
+    monkeypatch.setattr(tts, "_speak_on", lambda *a: pytest.fail("enceinte secondaire utilisée"))
+    monkeypatch.setattr(tts, "play_speeches", lambda speeches, stop, *a, **k: played.append(list(speeches)))
+    tts.speak("Bonjour.", device="Chambre")
+    assert len(played) == 1 and played[0][0].text == "Bonjour."
+
+
+def test_no_cast_discovery_in_satellite_mode(sat, monkeypatch):
+    monkeypatch.setattr(tts, "_discover_cast", lambda name: pytest.fail("découverte Cast lancée"))
+    tts._init_output()

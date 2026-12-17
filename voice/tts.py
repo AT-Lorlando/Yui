@@ -30,13 +30,16 @@ import soundfile as sf
 
 import echo
 import speech_state
+from satellite_client import Satellite
 from speak_target import speak_target
 
 from config import (
     LOCAL_IP,
+    SATELLITE_URL,
     SPEAK_PORT,
     TTS_PORT,
     TTS_SPEAKER,
+    VOICE_OUTPUT,
     XTTS_SERVER_URL,
     XTTS_SPEAKER,
     XTTS_SPEAKER_WAV,
@@ -324,7 +327,22 @@ def _discover_cast(name: str) -> None:
         log.error(f"Cast discovery failed: {e}")
 
 
-_discover_cast(TTS_SPEAKER)
+# Sortie satellite : TOUTE la voix passe par le Pi du salon, rien par les
+# Google (pas de découverte, pas de repli). Pi injoignable = Yui muette.
+SATELLITE_MODE = VOICE_OUTPUT == "satellite"
+_satellite: Satellite | None = Satellite(SATELLITE_URL) if SATELLITE_MODE and SATELLITE_URL else None
+
+
+def _init_output() -> None:
+    if not SATELLITE_MODE:
+        _discover_cast(TTS_SPEAKER)
+    elif _satellite is None:
+        log.error("VOICE_OUTPUT=satellite sans SATELLITE_URL — Yui restera muette.")
+    else:
+        log.info(f"Voice output: satellite {SATELLITE_URL}")
+
+
+_init_output()
 
 # Enceintes secondaires (ex. « Chambre »), découvertes à la demande.
 _extra_casts: dict[str, pychromecast.Chromecast] = {}
@@ -394,7 +412,12 @@ def play_audio_blocking(
     Serve audio from the TTS HTTP server and tell the Chromecast to play it.
     Blocks until playback finishes or stop_event is set (in which case playback
     is stopped early).
+
+    Satellite : le son (WAV, MP3…) est décodé ici puis lu par le Pi comme un
+    flux `/stream.wav` — le Pi ne lit que du WAV.
     """
+    if SATELLITE_MODE:
+        return _play_on_satellite(audio, stop_event)
     if not _cast:
         log.debug("No cast device — skipping playback.")
         return
@@ -444,9 +467,27 @@ def play_audio_blocking(
         log.error(f"Playback error: {e}")
 
 
+def _play_on_satellite(audio: bytes, stop_event: threading.Event) -> None:
+    try:
+        data, rate = sf.read(io.BytesIO(audio), dtype="int16", always_2d=True)
+    except Exception as e:
+        log.warning(f"Son illisible pour le satellite : {e}")
+        return
+    stream, url = open_stream(int(rate))
+    stream.push(data.mean(axis=1).astype(np.int16))
+    stream.close()
+    if not start_stream_cast(url):
+        log.warning("Satellite : lecture impossible — rien n'est joué.")
+        return
+    wait_stream_end(stream, stop_event)
+
+
 def start_stream_cast(url: str, cast=None) -> bool:
-    """Lance la lecture du flux gapless sur l'enceinte (`cast`, défaut Salon).
-    False si échec (l'appelant retombe sur la lecture phrase par phrase)."""
+    """Lance la lecture du flux gapless sur l'enceinte (`cast`, défaut Salon),
+    ou sur le Pi en mode satellite. False si échec (en cast, l'appelant retombe
+    sur la lecture phrase par phrase ; en satellite, rien)."""
+    if SATELLITE_MODE:
+        return bool(_satellite and _satellite.play(url))
     cast = cast or _cast
     if not cast:
         return False
@@ -465,6 +506,8 @@ def wait_stream_end(
 ) -> None:
     """Bloque jusqu'à la fin de lecture du flux (durée poussée écoulée) ou
     stop_event. Coupe le player dans tous les cas (flux LIVE)."""
+    if SATELLITE_MODE:
+        return _wait_satellite_end(stream, stop_event)
     cast = cast or _cast
     if not cast:
         return
@@ -487,6 +530,28 @@ def wait_stream_end(
         pass
 
 
+def _wait_satellite_end(stream: PcmStream, stop_event: threading.Event) -> None:
+    """Fin de lecture sur le Pi : flux fermé puis Pi au repos ; s'il ne répond
+    pas, la durée poussée fait foi. Garde-fou : durée + 6 s."""
+    if _satellite is None:
+        return
+    started = time.time()
+    try:
+        while not stop_event.is_set():
+            played = time.time() - started
+            if stream.closed and played >= 0.3:
+                state = _satellite.playing()
+                if state is False:
+                    break
+                if state is None and played >= stream.pushed_s + 1.0:
+                    break
+                if played >= stream.pushed_s + 6.0:
+                    break
+            time.sleep(0.1)
+    finally:
+        _satellite.stop()
+
+
 def play_speeches(speeches, stop: threading.Event, cast=None, fallback: bool = True,
                   on_first=None) -> bool:
     """Lit des `Speech` à la suite dans UN flux, dès les premiers morceaux.
@@ -494,7 +559,9 @@ def play_speeches(speeches, stop: threading.Event, cast=None, fallback: bool = T
     L'enceinte est lancée dans son propre thread : elle attend des données pour
     démarrer, donc on continue de pousser le son pendant qu'elle se connecte.
     Échec de lancement → `fallback` : chaque phrase est rejouée une par une.
-    Rend False si l'enceinte n'a pas pu lire le flux."""
+    Rend False si l'enceinte n'a pas pu lire le flux.
+    Satellite : jamais de repli (« rien ailleurs »)."""
+    fallback = fallback and not SATELLITE_MODE
     stream: PcmStream | None = None
     starter: threading.Thread | None = None
     started: list[bool] = []
@@ -596,10 +663,13 @@ def speak(text: str, device: str | None = None) -> None:
     Si Yui parle déjà (réponse en cours), on attend qu'elle finisse (30 s max)
     plutôt que de parler par-dessus.
 
-    `device` : autre enceinte (ex. « Chambre ») — voir `_speak_on`."""
-    if device:
+    `device` : autre enceinte (ex. « Chambre ») — voir `_speak_on`. Ignoré
+    en mode satellite : tout passe par le Pi."""
+    if device and SATELLITE_MODE:
+        log.info(f"device '{device}' ignoré : sortie satellite")
+    elif device:
         return _speak_on(text, device)
-    if not _cast:
+    if not _cast and not SATELLITE_MODE:
         log.debug("No cast device — skipping TTS.")
         return
     if speech_state.speaking.is_set():
