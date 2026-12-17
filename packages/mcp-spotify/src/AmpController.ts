@@ -1,8 +1,8 @@
-import * as broadlink from 'node-broadlink';
 import * as fs from 'fs';
 import Logger from './logger';
 import { dataPath } from '@yui/shared';
 import { AMP_SETTLE_MS, settleDelay } from './ampSettle';
+import { findBroadlink } from './broadlinkDirect';
 
 const CODES_FILE = dataPath('broadlink-codes.json');
 const STATE_FILE = dataPath('amp-state.json');
@@ -24,6 +24,27 @@ function writeState(state: 'on' | 'off'): void {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Au-delà, le boîtier est considéré muet (il répond en ~100 ms). */
+const REPLY_TIMEOUT_MS = 4000;
+
+class NoReplyError extends Error {}
+
+/** La librairie attend la réponse sans limite : un paquet perdu bloquerait
+ *  toute la file de commandes. */
+function withTimeout<T>(p: Promise<T>, ms: number, host: string): Promise<T> {
+    let timer: NodeJS.Timeout;
+    const limit = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+            () =>
+                reject(
+                    new NoReplyError(`Broadlink : pas de réponse de ${host}`),
+                ),
+            ms,
+        );
+    });
+    return Promise.race([p, limit]).finally(() => clearTimeout(timer));
+}
+
 export class AmpController {
     private host: string;
     private device: any = null;
@@ -36,8 +57,19 @@ export class AmpController {
     private queue: Promise<unknown> = Promise.resolve();
     private lastToggleAt = 0;
 
-    constructor(host: string) {
+    private readonly find: (host: string) => Promise<any>;
+    private readonly replyTimeoutMs: number;
+
+    constructor(
+        host: string,
+        opts: {
+            find?: (host: string) => Promise<any>;
+            replyTimeoutMs?: number;
+        } = {},
+    ) {
         this.host = host;
+        this.find = opts.find ?? ((h) => findBroadlink(h));
+        this.replyTimeoutMs = opts.replyTimeoutMs ?? REPLY_TIMEOUT_MS;
         const raw = JSON.parse(fs.readFileSync(CODES_FILE, 'utf-8'));
         this.codes = raw.marantz_amp as AmpCodes;
     }
@@ -47,13 +79,13 @@ export class AmpController {
         if (this.connecting) return this.connecting;
 
         this.connecting = (async () => {
-            const devices = await broadlink.discover(3000);
-            const found = devices.find(
-                (d: any) => d.host?.address === this.host,
-            );
-            if (!found)
-                throw new Error(`Broadlink RM4 Pro not found at ${this.host}`);
-            await found.auth();
+            const found = await this.find(this.host);
+            try {
+                await withTimeout(found.auth(), this.replyTimeoutMs, this.host);
+            } catch (err) {
+                found.socket?.close();
+                throw err;
+            }
             this.device = found;
             Logger.info(`Broadlink connected to ${this.host}`);
         })().finally(() => {
@@ -64,10 +96,35 @@ export class AmpController {
     }
 
     private async sendCode(command: string): Promise<void> {
-        await this.connect();
         const code = this.codes[command];
         if (!code) throw new Error(`Unknown amp command: ${command}`);
-        await this.device.sendData(code);
+        await this.connect();
+        try {
+            await this.sendOnce(code);
+        } catch (err) {
+            // Muet : l'infrarouge est peut-être parti, renvoyer une bascule
+            // annulerait la première. Refusé : rien n'est parti (session
+            // périmée, boîtier redémarré), on renvoie une fois.
+            if (err instanceof NoReplyError) throw err;
+            Logger.warn(`Broadlink refused the command, reconnecting: ${err}`);
+            await this.connect();
+            await this.sendOnce(code);
+        }
+    }
+
+    private async sendOnce(code: string): Promise<void> {
+        const device = this.device;
+        try {
+            await withTimeout(
+                device.sendData(code),
+                this.replyTimeoutMs,
+                this.host,
+            );
+        } catch (err) {
+            this.device = null;
+            device.socket?.close();
+            throw err;
+        }
     }
 
     private run<T>(fn: () => Promise<T>): Promise<T> {
