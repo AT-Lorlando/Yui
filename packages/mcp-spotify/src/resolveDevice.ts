@@ -2,6 +2,7 @@ export interface DeviceLike {
     id?: string | null;
     name?: string | null;
     type?: string | null;
+    is_active?: boolean;
 }
 
 /** Nom de la WiiM Ultra du salon, tel que l'utilisateur l'appelle. */
@@ -23,6 +24,25 @@ export function readableDeviceName(
     return type === 'AVR' && /^[0-9a-f]{16,}$/i.test(name) ? SONO_NAME : name;
 }
 
+/** Parmi des appareils de même nom : celui qui joue, sinon le Cast. */
+function preferred<T extends DeviceLike>(devices: T[]): T | undefined {
+    return (
+        devices.find((d) => d.is_active) ??
+        devices.find((d) => d.type === 'CastAudio') ??
+        devices[0]
+    );
+}
+
+/**
+ * La Sono a deux appareils chez Spotify : Cast (celui de l'app du téléphone)
+ * et Connect. À l'affichage, il n'y a qu'une Sono.
+ */
+export function mergeSono<T extends DeviceLike>(devices: T[]): T[] {
+    const twins = devices.filter((d) => d.name === SONO_NAME);
+    const kept = preferred(twins);
+    return devices.filter((d) => d === kept || !twins.includes(d));
+}
+
 /**
  * Résout un nom de haut-parleur vers un device Spotify Connect
  * (identifiant ou nom exact → partiel → AVR unique si `avrFallback`).
@@ -40,9 +60,8 @@ export function resolveSpeakerDevice<T extends DeviceLike>(
 ): T | undefined {
     const lower = speakerName.toLowerCase();
     return (
-        devices.find(
-            (d) => d.id === speakerName || d.name?.toLowerCase() === lower,
-        ) ??
+        devices.find((d) => d.id === speakerName) ??
+        preferred(devices.filter((d) => d.name?.toLowerCase() === lower)) ??
         devices.find((d) => d.name?.toLowerCase().includes(lower)) ??
         (() => {
             if (!opts.avrFallback) return undefined;

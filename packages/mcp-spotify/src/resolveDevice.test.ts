@@ -1,6 +1,7 @@
 import assert from 'assert';
 import {
     isSono,
+    mergeSono,
     readableDeviceName,
     resolveSpeakerDevice,
 } from './resolveDevice';
@@ -52,6 +53,20 @@ function run(): void {
         assert.strictEqual(isSono(n), true, n);
     for (const n of ['Google Home', 'Salon', 'Sonos One', 'Les enceintes'])
         assert.strictEqual(isSono(n), false, n);
+
+    // La Sono a deux appareils Spotify (Cast et Connect) : une seule entrée,
+    // celle qui joue, sinon la Cast, que l'app du téléphone connaît.
+    const connect = { id: 'c', name: 'Sono', type: 'AVR', is_active: false };
+    const cast = { id: 'k', name: 'Sono', type: 'CastAudio', is_active: false };
+    const tv = { id: 't', name: 'Téléviseur Salon', type: 'TV' };
+    assert.deepStrictEqual(mergeSono([tv, connect, cast]), [tv, cast]);
+    assert.deepStrictEqual(mergeSono([cast, tv]), [cast, tv]);
+    assert.deepStrictEqual(mergeSono([connect, tv]), [connect, tv]);
+    const playing = { ...connect, is_active: true };
+    assert.deepStrictEqual(mergeSono([playing, cast, tv]), [playing, tv]);
+    // Même préférence quand un nom désigne les deux.
+    assert.strictEqual(resolveSpeakerDevice([connect, cast], 'Sono'), cast);
+    assert.strictEqual(resolveSpeakerDevice([cast, playing], 'Sono'), playing);
 
     // Nom lisible à la place de l'identifiant, pour l'AVR seulement.
     assert.strictEqual(readableDeviceName(hash, 'AVR'), 'Sono');

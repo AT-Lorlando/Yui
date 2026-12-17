@@ -24,8 +24,9 @@ import {
     stopStreamer,
     waitForSeederDevice,
 } from './streamer';
-import { isSono, resolveSpeakerDevice } from './resolveDevice';
+import { isSono, mergeSono, resolveSpeakerDevice } from './resolveDevice';
 import { findSpeakerTarget } from './speakerTarget';
+import { loginSpotifyReceiver, openSpotifyReceiver } from './spotifyCast';
 import { playlists as playlistsModule } from './playlists';
 import { library as libraryModule } from './library';
 import { likesSort as likesSortModule } from './likesSort';
@@ -74,9 +75,8 @@ type McpContent = {
  * Only works with devices currently active in Spotify Connect.
  */
 /**
- * Les Google Home/Nest ne sont PAS des devices Spotify Connect, et leur
- * récepteur Spotify refuse les tokens d'apps tierces (setCredentials sans
- * réponse — testé). Le chemin qui marche : **streamer local** — librespot
+ * Les Google Home/Nest ne sont PAS des devices Spotify Connect. Leur chemin
+ * est le **streamer local** — librespot
  * s'enregistre comme device Connect (« Yui-Seeder »), son audio est encodé
  * en MP3 et servi en HTTP, et l'enceinte Cast lit ce flux. Spotify se pilote
  * ensuite normalement (le seeder est la cible Connect).
@@ -103,6 +103,43 @@ async function findCastDevice(name: string): Promise<BonjourDevice | null> {
         null
     );
 }
+
+// Adresse de la Sono, gardée pour éviter une recherche réseau à chaque lecture.
+let sonoCast: BonjourDevice | null = null;
+
+async function wakeSono(): Promise<string | null> {
+    const token = await getSeederAccessToken();
+    if (!token) {
+        Logger.warn(
+            'Sono en Cast : compte Spotify à autoriser (npm run setup:seeder)',
+        );
+        return null;
+    }
+    sonoCast ??=
+        (await scanBonjour(4000, (d) => isSono(d.name))).find((d) =>
+            isSono(d.name),
+        ) ?? null;
+    if (!sonoCast) {
+        Logger.warn('Sono introuvable en Cast sur le réseau');
+        return null;
+    }
+    const { name, host } = sonoCast;
+    try {
+        return await loginSpotifyReceiver(name, token, {
+            open: () => openSpotifyReceiver(host),
+        });
+    } catch (err) {
+        sonoCast = null;
+        throw err;
+    }
+}
+
+const findTarget = (name: string) =>
+    findSpeakerTarget(name, DEFAULT_SPEAKER, {
+        getDevices: () => spotify.getDevices(),
+        findCastDevice,
+        wakeSono,
+    });
 
 async function playViaCast(
     cast: BonjourDevice,
@@ -170,10 +207,7 @@ async function playOnSpeaker(
         return { content: [{ type: 'text', text: description }] };
     }
 
-    const target = await findSpeakerTarget(speakerName, DEFAULT_SPEAKER, {
-        getDevices: () => spotify.getDevices(),
-        findCastDevice,
-    });
+    const target = await findTarget(speakerName);
     if (target.kind === 'cast') return playViaCast(target.cast, playFn);
     if (target.kind === 'missing') {
         const names =
@@ -229,7 +263,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     try {
         switch (name) {
             case 'list_speakers': {
-                const devices = await spotify.getDevices();
+                const devices = mergeSono(await spotify.getDevices());
                 return {
                     content: [
                         {
@@ -699,10 +733,17 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                         .ensureOn()
                         .catch((e) => Logger.warn(`Amp power-on failed: ${e}`));
                 }
-                const devices = await spotify.getDevices();
-                const device = resolveSpeakerDevice(devices, target, {
-                    avrFallback: isSono(target) || target === DEFAULT_SPEAKER,
-                });
+                let device;
+                if (isSono(target)) {
+                    const found = await findTarget(target);
+                    if (found.kind === 'connect') device = found.device;
+                } else {
+                    device = resolveSpeakerDevice(
+                        await spotify.getDevices(),
+                        target,
+                        { avrFallback: target === DEFAULT_SPEAKER },
+                    );
+                }
                 if (!device?.id) {
                     return {
                         content: [

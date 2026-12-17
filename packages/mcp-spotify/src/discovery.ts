@@ -87,12 +87,23 @@ export interface BonjourDevice {
     model?: string;
 }
 
-export function scanBonjour(timeoutMs = 10000): Promise<BonjourDevice[]> {
+/** `until` : arrête la recherche dès que l'appareil voulu est trouvé. */
+export function scanBonjour(
+    timeoutMs = 10000,
+    until?: (device: BonjourDevice) => boolean,
+): Promise<BonjourDevice[]> {
     return new Promise((resolve) => {
         const instance = new Bonjour();
         const devices: BonjourDevice[] = [];
 
         const browser = instance.find({ type: 'googlecast' });
+        const finish = () => {
+            clearTimeout(timer);
+            browser.stop();
+            instance.destroy();
+            resolve(devices);
+        };
+        const timer = setTimeout(finish, timeoutMs);
 
         browser.on('up', (service) => {
             const friendlyName = service.txt?.fn || service.name || 'Unknown';
@@ -108,24 +119,20 @@ export function scanBonjour(timeoutMs = 10000): Promise<BonjourDevice[]> {
                     (d) => d.name === friendlyName && d.host === service.host,
                 )
             ) {
-                devices.push({
+                const device = {
                     name: friendlyName,
                     host: ipv4 ?? service.host ?? '',
                     port: service.port,
                     model,
-                });
+                };
+                devices.push(device);
                 Logger.debug(
                     `Bonjour: found ${friendlyName} (${
                         model ?? 'unknown'
                     }) at ${service.host}:${service.port}`,
                 );
+                if (until?.(device)) finish();
             }
         });
-
-        setTimeout(() => {
-            browser.stop();
-            instance.destroy();
-            resolve(devices);
-        }, timeoutMs);
     });
 }
