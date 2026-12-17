@@ -9,9 +9,18 @@ Même contrat HTTP que tts_engine.py (XTTS, gardé en secours) :
         fil de la génération ; la fin du flux est la fermeture de la connexion
   GET /speakers → noms de voix        GET /health → 200
 
+Voix (page Voix du Studio, via l'orchestrateur) :
+
+  GET    /voices                 → {current, default, cloned}
+  GET    /voices/<nom>/sample    → audio/wav, phrase d'essai dans cette voix
+  PUT    /voices/current {voice} → voix de Yui pour tous les clients
+  POST   /voices/<nom>           → crée la voix depuis l'enregistrement (corps brut)
+  DELETE /voices/<nom>           → supprime une voix créée
+
 Une seule génération à la fois, dans l'ordre d'arrivée (le modèle n'est pas
-réentrant). Un client qui raccroche arrête la génération : une réponse coupée
-ne retarde pas la suivante. Tourne dans voice/.venv-pocket (setup-venv.sh).
+réentrant) ; la création d'une voix tourne à côté, dans un sous-processus, et
+n'empêche pas Yui de parler. Un client qui raccroche arrête la génération : une
+réponse coupée ne retarde pas la suivante. Tourne dans voice/.venv-pocket.
 """
 from __future__ import annotations
 
@@ -22,12 +31,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 import warnings
 import wave
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Iterable, Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Callable, Iterable, Iterator
+from urllib.parse import urlsplit
 
 import numpy as np
 
@@ -45,6 +57,10 @@ VOICES_DIR = os.getenv(
     os.path.join(os.getenv("YUI_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data"),
                  "shared", "voices"),
 )
+MAX_UPLOAD = 25 * 1024 * 1024                         # 30 s, même en WAV stéréo 48 kHz
+SAMPLE = ("Bonjour, c'est ma nouvelle voix. La porte est verrouillée, "
+          "et ton premier rendez-vous est à 9 h 30.")
+NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,40}")
 
 
 # ── Briques pures ─────────────────────────────────────────────────────────────
@@ -55,11 +71,16 @@ def cloned_voices(directory: str) -> list[str]:
     return sorted(f[: -len(".safetensors")] for f in os.listdir(directory) if f.endswith(".safetensors"))
 
 
+def valid_name(name: str) -> bool:
+    return bool(NAME_RE.fullmatch(name or "")) and name != "current"
+
+
 def pick_voice(speaker: str | None, speaker_wav: str | None, default: str,
                catalogue: Iterable[str], directory: str) -> str:
-    """Voix à charger : fichier donné > voix clonée > catalogue > défaut. Les
-    noms de voix XTTS encore présents dans les réglages donnent le défaut."""
-    if speaker_wav:
+    """Voix à charger : fichier de voix donné > voix créée > catalogue > défaut.
+    Les noms de voix XTTS encore présents dans les réglages donnent le défaut ;
+    un extrait audio brut aussi (il faudrait le modèle de clonage)."""
+    if speaker_wav and speaker_wav.endswith(".safetensors") and os.path.isfile(speaker_wav):
         return speaker_wav
     for name in (speaker, default):
         if name and re.fullmatch(r"[\w-]+", name):
@@ -69,6 +90,99 @@ def pick_voice(speaker: str | None, speaker_wav: str | None, default: str,
             if name in catalogue:
                 return name
     return default
+
+
+class VoiceStore:
+    """Voix créées (<dossier>/<nom>.safetensors) et voix choisie (current.json).
+    La voix choisie remplace le défaut pour tous les clients : serveur vocal,
+    orchestrateur, mode appel de l'app."""
+
+    def __init__(self, directory: str, default: str, catalogue: Iterable[str]):
+        self.directory, self.default, self.catalogue = directory, default, tuple(catalogue)
+        self._current_file = os.path.join(directory, "current.json")
+
+    def path(self, name: str) -> str:
+        return os.path.join(self.directory, f"{name}.safetensors")
+
+    def cloned(self) -> list[str]:
+        return [n for n in cloned_voices(self.directory) if valid_name(n)]
+
+    def exists(self, name: str) -> bool:
+        return valid_name(name) and (name in self.catalogue or os.path.isfile(self.path(name)))
+
+    def current(self) -> str:
+        try:
+            with open(self._current_file) as f:
+                name = json.load(f).get("voice")
+        except (OSError, ValueError, AttributeError):
+            name = None
+        return name if isinstance(name, str) and self.exists(name) else self.default
+
+    def set_current(self, name: str) -> None:
+        if not self.exists(name):
+            raise KeyError(name)
+        os.makedirs(self.directory, exist_ok=True)
+        tmp = self._current_file + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"voice": name}, f)
+        os.replace(tmp, self._current_file)
+
+    def delete(self, name: str) -> None:
+        if not valid_name(name) or not os.path.isfile(self.path(name)):
+            raise KeyError(name)
+        was_current = self.current() == name
+        os.remove(self.path(name))
+        sample = os.path.join(self.directory, f"{name}.wav")
+        if os.path.isfile(sample):
+            os.remove(sample)
+        if was_current and os.path.isfile(self._current_file):
+            os.remove(self._current_file)
+
+    def resolve(self, speaker: str | None = None, speaker_wav: str | None = None) -> str:
+        return pick_voice(speaker, speaker_wav, self.current(), self.catalogue, self.directory)
+
+
+class FifoLock:
+    """Verrou servi dans l'ordre d'arrivée : les phrases d'une réponse sortent
+    dans l'ordre où elles ont été demandées."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._next = 0
+        self._serving = 0
+
+    def __enter__(self) -> None:
+        with self._cond:
+            ticket = self._next
+            self._next += 1
+            while ticket != self._serving:
+                self._cond.wait()
+
+    def __exit__(self, *exc) -> None:
+        with self._cond:
+            self._serving += 1
+            self._cond.notify_all()
+
+
+def run_clone(audio_path: str, name: str, directory: str) -> dict:
+    """Crée la voix dans un sous-processus : le modèle de clonage (plus gros,
+    à accès restreint) ne reste pas en mémoire, et une panne n'arrête pas Yui."""
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "clone_voice.py"),
+           "--json", audio_path, name]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=600,
+                             env={**os.environ, "POCKET_VOICES_DIR": directory})
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "code": "timeout", "message": "La création de la voix a dépassé 10 minutes."}
+    for line in reversed(out.stdout.splitlines()):
+        try:
+            result = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(result, dict) and "ok" in result:
+            return result
+    log.error("Voice cloning crashed", extra={"fields": {"returncode": out.returncode, "stderr": out.stderr[-500:]}})
+    return {"ok": False, "code": "crash", "message": "La création de la voix a échoué : voir les journaux de yui-tts."}
 
 
 def wav_bytes(pcm: np.ndarray, rate: int) -> bytes:
@@ -150,11 +264,10 @@ class PocketSynth:
         torch.set_num_threads(THREADS)                  # pocket_tts le remet à 1 à l'import
         self.rate = int(self.model.sample_rate)
         self._states: dict[tuple[str, float], object] = {}
-        for _ in self.stream("Bonjour."):               # chauffe : voix chargée, 1re phrase rapide
-            pass
 
-    def voices(self) -> list[str]:
-        return cloned_voices(VOICES_DIR) + list(self.catalogue)
+    def warm_up(self, voice: str) -> None:
+        for _ in self.stream("Bonjour.", voice):        # voix chargée, 1re phrase rapide
+            pass
 
     def _state(self, voice: str):
         key = (voice, os.path.getmtime(voice) if os.path.isfile(voice) else 0.0)
@@ -162,13 +275,12 @@ class PocketSynth:
             self._states[key] = self.model.get_state_for_audio_prompt(voice)
         return self._states[key]
 
-    def stream(self, text: str, speaker: str | None = None, speaker_wav: str | None = None,
-               stop: threading.Event | None = None) -> Iterator[np.ndarray]:
-        voice = pick_voice(speaker, speaker_wav, DEFAULT_VOICE, self.catalogue, VOICES_DIR)
+    def stream(self, text: str, voice: str, stop: threading.Event | None = None) -> Iterator[np.ndarray]:
+        """`voice` : nom du catalogue ou chemin d'un fichier de voix."""
         try:
             state = self._state(voice)
         except Exception as e:                          # noqa: BLE001 — Yui doit parler quand même
-            log.warning(f"Voice unavailable, using the default one: {type(e).__name__}")
+            log.warning(f"Voice unavailable, using estelle: {type(e).__name__}")
             state = self._state("estelle")
         for chunk in self.model.generate_audio_stream(state, text, stop=stop):
             yield (chunk.clamp(-1, 1) * 32767).short().numpy()
@@ -178,63 +290,167 @@ class PocketSynth:
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 10                                        # un client muet ne bloque pas la file
-    synth = None                                        # posé par make_server
+    synth = store = cloner = None                       # posés par make_server
+    model_lock: FifoLock
+    clone_lock: threading.Lock
+
+    # ── Routage ──
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == "/health":
+            return self._reply("text/plain", b"ok")
+        if path == "/speakers":
+            return self._json(200, self.store.cloned() + list(self.store.catalogue))
+        if path == "/voices":
+            return self._json(200, {"current": self.store.current(), "default": self.store.default,
+                                    "cloned": self.store.cloned()})
+        m = re.fullmatch(r"/voices/([^/]+)/sample", path)
+        if m:
+            return self._sample(m.group(1))
+        self.send_error(404)
 
     def do_POST(self):
-        if self.path != "/tts":
+        path = urlsplit(self.path).path
+        if path == "/tts":
+            return self._tts()
+        m = re.fullmatch(r"/voices/([^/]+)", path)
+        if m:
+            return self._clone(m.group(1))
+        self.send_error(404)
+
+    def do_PUT(self):
+        if urlsplit(self.path).path != "/voices/current":
             return self.send_error(404)
         try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            name = str(self._body_json().get("voice") or "")
+        except (ValueError, AttributeError):
+            return self._json(400, {"error": "Corps JSON attendu : {voice}", "code": "bad_request"})
+        try:
+            self.store.set_current(name)
+        except KeyError:
+            return self._json(404, {"error": "Voix inconnue", "code": "unknown"})
+        log.info("Voice changed")
+        self._json(200, {"current": name})
+
+    def do_DELETE(self):
+        m = re.fullmatch(r"/voices/([^/]+)", urlsplit(self.path).path)
+        if not m:
+            return self.send_error(404)
+        try:
+            self.store.delete(m.group(1))
+        except KeyError:
+            return self._json(404, {"error": "Voix inconnue", "code": "unknown"})
+        log.info("Voice deleted")
+        self.send_response(204)
+        self.end_headers()
+
+    # ── Synthèse ──
+    def _tts(self):
+        try:
+            body = self._body_json()
             text = to_spoken(str(body.get("text") or ""))
             speed = float(body.get("speed") or 1.0)
         except (ValueError, AttributeError):
             return self.send_error(400)
         if not text:
             return self.send_error(422, "nothing to say")
+        voice = self.store.resolve(body.get("speaker"), body.get("speaker_wav"))
 
-        stop, t0, sent = threading.Event(), time.time(), False
-        rate = self.synth.rate
-        voice = self.synth.stream(text, body.get("speaker"), body.get("speaker_wav"), stop)
-        chunks = change_speed(trim_lead(voice, rate), rate, speed)
-        try:
-            if not body.get("stream"):
-                parts = list(chunks)
-                audio = wav_bytes(np.concatenate(parts) if parts else np.zeros(0, np.int16), rate)
-                self._reply("audio/wav", audio)
-            else:
-                for chunk in chunks:
-                    if not sent:
-                        sent = True
-                        self.send_response(200)
-                        self.send_header("Content-Type", "audio/pcm")
-                        self.send_header("X-Sample-Rate", str(rate))
-                        self.end_headers()
-                        log.info(f"[timing] first audio {1000 * (time.time() - t0):.0f}ms chars={len(text)}")
-                    self.wfile.write(chunk.astype("<i2").tobytes())
-            log.info(f"[timing] done {1000 * (time.time() - t0):.0f}ms chars={len(text)}")
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
-            log.info("Client gone, generation stopped")
-        except Exception as e:                          # noqa: BLE001
-            log.exception("Pocket TTS generation failed")
-            if not sent:
-                self.send_error(500, type(e).__name__)
-        finally:
-            stop.set()                                  # vide le générateur avant la requête suivante
-            for _ in chunks:
-                pass
+        with self.model_lock:
+            stop, t0, sent = threading.Event(), time.time(), False
+            rate = self.synth.rate
+            chunks = change_speed(trim_lead(self.synth.stream(text, voice, stop), rate), rate, speed)
+            try:
+                if not body.get("stream"):
+                    self._reply("audio/wav", wav_bytes(_join(chunks), rate))
+                else:
+                    for chunk in chunks:
+                        if not sent:
+                            sent = True
+                            self.send_response(200)
+                            self.send_header("Content-Type", "audio/pcm")
+                            self.send_header("X-Sample-Rate", str(rate))
+                            self.end_headers()
+                            log.info(f"[timing] first audio {1000 * (time.time() - t0):.0f}ms chars={len(text)}")
+                        self.wfile.write(chunk.astype("<i2").tobytes())
+                log.info(f"[timing] done {1000 * (time.time() - t0):.0f}ms chars={len(text)}")
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                log.info("Client gone, generation stopped")
+            except Exception as e:                      # noqa: BLE001
+                log.exception("Pocket TTS generation failed")
+                if not sent:
+                    self.send_error(500, type(e).__name__)
+            finally:
+                stop.set()                              # vide le générateur avant la requête suivante
+                for _ in chunks:
+                    pass
+                self.close_connection = True
+
+    def _sample(self, name: str):
+        if not self.store.exists(name):
+            return self._json(404, {"error": "Voix inconnue", "code": "unknown"})
+        voice = name if name in self.store.catalogue else self.store.path(name)
+        with self.model_lock:
+            try:
+                rate = self.synth.rate
+                audio = wav_bytes(_join(trim_lead(self.synth.stream(to_spoken(SAMPLE), voice), rate)), rate)
+            except Exception as e:                      # noqa: BLE001
+                log.exception("Voice sample failed")
+                return self._json(500, {"error": f"Synthèse impossible ({type(e).__name__})", "code": "crash"})
+        self._reply("audio/wav", audio, cache=False)
+
+    # ── Création d'une voix ──
+    def _clone(self, name: str):
+        if not valid_name(name):
+            return self._json(400, {"error": "Nom de voix : 1 à 40 lettres sans accent, chiffres, - ou _",
+                                    "code": "bad_name"})
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return self._json(400, {"error": "Enregistrement vide", "code": "empty"})
+        if length > MAX_UPLOAD:
             self.close_connection = True
+            return self._json(413, {"error": "Enregistrement trop lourd (25 Mo au plus)", "code": "too_large"})
+        data = self.rfile.read(length)
+        if not self.clone_lock.acquire(blocking=False):
+            return self._json(409, {"error": "Une autre voix est en cours de création.", "code": "busy"})
+        fd, tmp = tempfile.mkstemp(prefix="yui-voice-", suffix=".audio")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            t0 = time.time()
+            result = self.cloner(tmp, name)
+            log.info("Voice cloning finished", extra={"fields": {
+                "ok": bool(result.get("ok")), "code": result.get("code"), "seconds": round(time.time() - t0, 1)}})
+        finally:
+            self.clone_lock.release()
+            os.remove(tmp)
+        if result.get("ok"):
+            return self._json(201, {"voice": name, "seconds": result.get("seconds")})
+        code = str(result.get("code") or "crash")
+        status = {"bad_name": 400, "too_short": 422, "unreadable": 422, "no_access": 403}.get(code, 500)
+        self._json(status, {"error": str(result.get("message") or "Création impossible"), "code": code})
 
-    def do_GET(self):
-        if self.path == "/health":
-            return self._reply("text/plain", b"ok")
-        if self.path == "/speakers":
-            return self._reply("application/json", json.dumps(self.synth.voices()).encode())
-        self.send_error(404)
+    # ── Outils ──
+    def _body_json(self) -> dict:
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError("object expected")
+        return body
 
-    def _reply(self, mime: str, payload: bytes) -> None:
+    def _json(self, status: int, payload) -> None:
+        data = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _reply(self, mime: str, payload: bytes, cache: bool = True) -> None:
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(payload)))
+        if not cache:
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(payload)
 
@@ -242,12 +458,23 @@ class Handler(BaseHTTPRequestHandler):
         log.debug("http: " + fmt % args)
 
 
-class Server(HTTPServer):
+def _join(chunks: Iterator[np.ndarray]) -> np.ndarray:
+    parts = list(chunks)
+    return np.concatenate(parts) if parts else np.zeros(0, np.int16)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
     request_queue_size = 64                             # une longue réponse = beaucoup de phrases en attente
 
 
-def make_server(synth, host: str, port: int) -> HTTPServer:
-    return Server((host, port), type("PocketHandler", (Handler,), {"synth": synth}))
+def make_server(synth, host: str, port: int, store: VoiceStore | None = None,
+                cloner: Callable[[str, str], dict] | None = None) -> Server:
+    store = store or VoiceStore(VOICES_DIR, DEFAULT_VOICE, synth.catalogue)
+    cloner = cloner or (lambda path, name: run_clone(path, name, store.directory))
+    return Server((host, port), type("PocketHandler", (Handler,), {
+        "synth": synth, "store": store, "cloner": staticmethod(cloner),
+        "model_lock": FifoLock(), "clone_lock": threading.Lock()}))
 
 
 def main() -> None:
@@ -259,9 +486,11 @@ def main() -> None:
     t0 = time.time()
     log.info("Loading Pocket TTS")
     synth = PocketSynth()
+    server = make_server(synth, BIND, PORT)
+    synth.warm_up(server.RequestHandlerClass.store.resolve())
     log.info("Pocket TTS ready", extra={"fields": {
-        "seconds": round(time.time() - t0, 1), "voice": DEFAULT_VOICE, "threads": THREADS, "port": PORT}})
-    make_server(synth, BIND, PORT).serve_forever()
+        "seconds": round(time.time() - t0, 1), "threads": THREADS, "port": PORT}})
+    server.serve_forever()
 
 
 if __name__ == "__main__":

@@ -15,11 +15,10 @@ class FakeSynth:
         self.calls, self.stopped, self.error = [], threading.Event(), None
         self.chunks, self.delay = 3, 0.0
 
-    def voices(self):
-        return ["estelle"]
+    catalogue = ("estelle", "alba")
 
-    def stream(self, text, speaker=None, speaker_wav=None, stop=None):
-        self.calls.append((text, speaker, speaker_wav))
+    def stream(self, text, voice, stop=None):
+        self.calls.append((text, voice))
         if self.error:
             raise self.error
         for i in range(self.chunks):
@@ -30,11 +29,29 @@ class FakeSynth:
             yield np.full(1920, 1000 + i, dtype=np.int16)
 
 
+class FakeCloner:
+    """Remplace le sous-processus de clonage : écrit le fichier de voix, ou échoue."""
+
+    def __init__(self, store):
+        self.store, self.result, self.calls, self.delay = store, None, [], 0.0
+
+    def __call__(self, audio_path, name):
+        self.calls.append((open(audio_path, "rb").read(), name))
+        time.sleep(self.delay)
+        if self.result:
+            return self.result
+        open(os.path.join(self.store.directory, f"{name}.safetensors"), "wb").write(b"x")
+        return {"ok": True, "voice": name, "seconds": 21.5}
+
+
 @pytest.fixture
-def engine():
+def engine(tmp_path):
     synth = FakeSynth()
-    srv = pe.make_server(synth, "127.0.0.1", 0)
+    store = pe.VoiceStore(str(tmp_path), "estelle", synth.catalogue)
+    cloner = FakeCloner(store)
+    srv = pe.make_server(synth, "127.0.0.1", 0, store=store, cloner=cloner)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    synth.store, synth.cloner = store, cloner
     yield synth, f"http://127.0.0.1:{srv.server_address[1]}"
     srv.shutdown()
 
@@ -50,7 +67,7 @@ def test_full_wav(engine):
     assert r.headers["Content-Type"] == "audio/wav"
     w = wave.open(io.BytesIO(r.read()))
     assert (w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()) == (24000, 1, 2, 5760)
-    assert synth.calls[0][0] == "Il est neuf heures trente."
+    assert synth.calls[0] == ("Il est neuf heures trente.", "estelle")   # nom XTTS → voix choisie
 
 
 def test_stream_pcm(engine):
@@ -97,10 +114,104 @@ def test_errors(engine):
         assert e.value.code == 500
 
 
-def test_health_and_speakers(engine):
+def test_health(engine):
     _, url = engine
     assert urllib.request.urlopen(url + "/health", timeout=5).status == 200
-    assert json.loads(urllib.request.urlopen(url + "/speakers", timeout=5).read()) == ["estelle"]
+
+
+def call(url, method="GET", body=None, raw=None):
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    req = urllib.request.Request(url, data=data, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            payload = r.read()
+            return r.status, (json.loads(payload) if r.headers["Content-Type"] == "application/json" else payload)
+    except urllib.error.HTTPError as e:
+        payload = e.read()
+        return e.code, (json.loads(payload) if payload.startswith(b"{") else payload)
+
+
+def test_voices_list_choose_and_delete(engine):
+    synth, url = engine
+    assert call(url + "/voices") == (200, {"current": "estelle", "default": "estelle", "cloned": []})
+
+    st, body = call(url + "/voices/ma_voix", "POST", raw=b"webm-bytes")
+    assert (st, body) == (201, {"voice": "ma_voix", "seconds": 21.5})
+    assert synth.cloner.calls == [(b"webm-bytes", "ma_voix")]
+    assert call(url + "/voices")[1]["cloned"] == ["ma_voix"]
+
+    assert call(url + "/voices/current", "PUT", {"voice": "ma_voix"}) == (200, {"current": "ma_voix"})
+    post(url, {"text": "Bonjour", "speaker": "Lilya Stainthorpe"})
+    assert synth.calls[-1][1].endswith("ma_voix.safetensors")      # toutes les voix suivent le choix
+    assert call(url + "/voices/current", "PUT", {"voice": "inconnue"})[0] == 404
+    assert call(url + "/voices/current", "PUT", {"voice": "alba"}) == (200, {"current": "alba"})
+    assert call(url + "/voices/current", "PUT", {"voice": "ma_voix"})[0] == 200
+
+    assert call(url + "/voices/ma_voix", "DELETE")[0] == 204
+    assert call(url + "/voices") == (200, {"current": "estelle", "default": "estelle", "cloned": []})
+    assert call(url + "/voices/ma_voix", "DELETE")[0] == 404
+    assert call(url + "/voices/estelle", "DELETE")[0] == 404           # le catalogue ne se supprime pas
+
+
+def test_choice_survives_a_restart(tmp_path):
+    store = pe.VoiceStore(str(tmp_path), "estelle", ("estelle",))
+    (tmp_path / "ma_voix.safetensors").write_bytes(b"x")
+    store.set_current("ma_voix")
+    again = pe.VoiceStore(str(tmp_path), "estelle", ("estelle",))
+    assert again.current() == "ma_voix"
+    (tmp_path / "ma_voix.safetensors").unlink()                       # fichier retiré à la main
+    assert again.current() == "estelle"
+
+
+def test_sample_in_each_voice(engine):
+    synth, url = engine
+    st, wav = call(url + "/voices/estelle/sample")
+    assert st == 200 and wav[:4] == b"RIFF"
+    assert synth.calls[-1] == (pe.to_spoken(pe.SAMPLE), "estelle")
+    assert call(url + "/voices/inconnue/sample")[0] == 404
+
+
+def test_clone_errors(engine):
+    synth, url = engine
+    assert call(url + "/voices/../x", "POST", raw=b"a")[0] in (400, 404)
+    assert call(url + "/voices/" + "a" * 41, "POST", raw=b"a")[0] == 400
+    assert call(url + "/voices/ok", "POST", raw=b"")[0] == 400
+    for code, status in (("too_short", 422), ("unreadable", 422), ("no_access", 403), ("crash", 500)):
+        synth.cloner.result = {"ok": False, "code": code, "message": "m"}
+        assert call(url + "/voices/ok", "POST", raw=b"a") == (status, {"error": "m", "code": code})
+    assert call(url + "/voices")[1]["cloned"] == []
+
+
+def test_one_clone_at_a_time_and_speech_goes_on(engine):
+    synth, url = engine
+    synth.cloner.delay = 1.0
+    first = threading.Thread(target=call, args=(url + "/voices/a", "POST"), kwargs={"raw": b"a"})
+    first.start()
+    time.sleep(0.2)
+    assert call(url + "/voices/b", "POST", raw=b"b")[0] == 409
+    t = time.time()
+    assert post(url, {"text": "Bonjour"}).status == 200                # Yui parle pendant la création
+    assert time.time() - t < 0.5
+    first.join()
+
+
+def test_sentences_keep_their_order():
+    lock, order = pe.FifoLock(), []
+
+    def take(i):
+        with lock:
+            order.append(i)
+            time.sleep(0.01)
+
+    with lock:
+        threads = []
+        for i in range(8):
+            threads.append(threading.Thread(target=take, args=(i,)))
+            threads[-1].start()
+            time.sleep(0.02)
+    for th in threads:
+        th.join()
+    assert order == list(range(8))
 
 
 def test_pick_voice(tmp_path):
@@ -112,7 +223,9 @@ def test_pick_voice(tmp_path):
     assert pick("ma_voix") == str(tmp_path / "ma_voix.safetensors")
     assert pick("Ana Florence") == "estelle"                # nom de voix XTTS → défaut
     assert pick("../ma_voix") == "estelle"                   # jamais hors du dossier
-    assert pick("alba", "/x/ref.wav") == "/x/ref.wav"       # un fichier prime
+    voice_file = str(tmp_path / "ma_voix.safetensors")
+    assert pick("alba", voice_file) == voice_file           # un fichier de voix prime
+    assert pick("alba", "/x/ref.wav") == "alba"             # un extrait brut demanderait le clonage
 
 
 def test_atempo_changes_duration():

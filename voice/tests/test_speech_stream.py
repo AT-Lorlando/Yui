@@ -19,10 +19,9 @@ class FakeSynth:
         self.texts, self.stopped, self.error = [], threading.Event(), None
         self.chunks, self.delay = 4, 0.0
 
-    def voices(self):
-        return []
+    catalogue = ("estelle",)
 
-    def stream(self, text, speaker=None, speaker_wav=None, stop=None):
+    def stream(self, text, voice, stop=None):
         self.texts.append(text)
         if self.error:
             raise self.error
@@ -43,9 +42,9 @@ class Cast:
 
 
 @pytest.fixture
-def rig(monkeypatch):
+def rig(monkeypatch, tmp_path):
     synth, cast = FakeSynth(), Cast()
-    srv = pe.make_server(synth, "127.0.0.1", 0)
+    srv = pe.make_server(synth, "127.0.0.1", 0, store=pe.VoiceStore(str(tmp_path), "estelle", synth.catalogue))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setattr(tts, "XTTS_SERVER_URL", f"http://127.0.0.1:{srv.server_address[1]}/tts")
 
