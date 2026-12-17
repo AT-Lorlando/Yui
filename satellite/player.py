@@ -9,7 +9,8 @@ Une seule lecture à la fois : une nouvelle demande coupe la précédente.
   GET  /status                    → 200 {"playing": bool}
 
 Bibliothèque standard uniquement (Pi Zero 2 W, 416 Mo de RAM).
-Env : PLAYER_PORT (8771), PLAYER_DEVICE (plughw:CARD=Array,DEV=0),
+Env : PLAYER_PORT (8771), PLAYER_DEVICE (yui_out, la sortie partagée de
+asound.conf — la carte est tenue en permanence par le silence du micro),
 PLAYER_BUFFER_US (200000).
 """
 import http.client
@@ -170,11 +171,18 @@ def make_server(player: Player, host: str, port: int) -> ThreadingHTTPServer:
     return srv
 
 
+DEFAULT_DEVICE = "yui_out"
+
+
+def aplay_cmd(device: str, buffer_us: str) -> list[str]:
+    return ["aplay", "-q", "-D", device, f"--buffer-time={buffer_us}", "-"]
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     port = int(os.getenv("PLAYER_PORT", "8771"))
-    device = os.getenv("PLAYER_DEVICE", "plughw:CARD=Array,DEV=0")
+    device = os.getenv("PLAYER_DEVICE", DEFAULT_DEVICE)
     buffer_us = os.getenv("PLAYER_BUFFER_US", "200000")
-    cmd = ["aplay", "-q", "-D", device, f"--buffer-time={buffer_us}", "-"]
+    cmd = aplay_cmd(device, buffer_us)
     log.info(f"Lecteur prêt sur :{port} → {' '.join(cmd)}")
     make_server(Player(cmd), "0.0.0.0", port).serve_forever()

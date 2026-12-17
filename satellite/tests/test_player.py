@@ -155,3 +155,10 @@ def test_stop_during_stall_is_fast(source, tmp_path):
     p.stop()
     assert time.time() - t0 < 0.5
     assert not p.playing
+
+
+def test_player_plays_on_the_shared_output():
+    """La carte est tenue par la sortie partagée (dmix) : jouer en direct échoue."""
+    cmd = pl.aplay_cmd(pl.DEFAULT_DEVICE, "200000")
+    assert cmd[cmd.index("-D") + 1] == "yui_out"
+    assert "--buffer-time=200000" in cmd and cmd[-1] == "-"

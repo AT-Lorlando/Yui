@@ -1,5 +1,5 @@
 [Unit]
-Description=Streaming audio UDP avec FFmpeg
+Description=Micro du salon vers Yui (UDP, arecord)
 After=network.target
 
 [Service]
