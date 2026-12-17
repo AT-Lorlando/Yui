@@ -1,7 +1,7 @@
 // `POST /notify` — point d'entrée pour les autres dépôts (Koya, Genkin,
 // Astronix, Aster…) : pousse une notification sur le téléphone, et la lit à
 // voix haute si `speak`. Aucun LLM sur ce chemin : ce que l'app envoie est
-// ce qui s'affiche. Documentation : docs/notify-api.md.
+// ce qui s'affiche. Documentation : note Yoji « Yui — POST notify ».
 //
 // ⚠️ Monté sur '/' : auth PAR ROUTE, jamais en `router.use` (cf. effects.ts).
 import express from 'express';
