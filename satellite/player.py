@@ -12,13 +12,15 @@ Bibliothèque standard uniquement (Pi Zero 2 W, 416 Mo de RAM).
 Env : PLAYER_PORT (8771), PLAYER_DEVICE (plughw:CARD=Array,DEV=0),
 PLAYER_BUFFER_US (200000).
 """
+import http.client
 import json
 import logging
 import os
+import socket
 import subprocess
 import threading
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 log = logging.getLogger("player")
 
@@ -26,13 +28,20 @@ CHUNK = 4096
 
 
 class Player:
-    def __init__(self, cmd: list[str]):
+    """`connect_timeout` : connexion au serveur ; `read_timeout` : silence
+    toléré dans le flux — le serveur vocal attend jusqu'à 30 s le morceau
+    suivant (moteur TTS lent), le Cast le tolérait aussi."""
+
+    def __init__(self, cmd: list[str], connect_timeout: float = 5.0,
+                 read_timeout: float = 35.0):
         self.cmd = cmd
+        self.connect_timeout = connect_timeout
+        self.read_timeout = read_timeout
         self._lock = threading.Lock()
         self._gen = 0                 # numéro de la lecture en cours
         self._playing = False
         self._proc: subprocess.Popen | None = None
-        self._resp = None
+        self._conn: http.client.HTTPConnection | None = None
 
     @property
     def playing(self) -> bool:
@@ -57,26 +66,42 @@ class Player:
             self._playing = False
 
     def _halt(self) -> None:
-        """Coupe la lecture en cours (appelé sous verrou)."""
-        resp, proc = self._resp, self._proc
-        self._resp = self._proc = None
-        if resp is not None:
-            try:
-                resp.close()
-            except Exception:
-                pass
+        """Coupe la lecture en cours (appelé sous verrou). `shutdown` débloque
+        tout de suite une lecture en attente — fermer la réponse attendrait
+        qu'elle rende la main (jusqu'à `read_timeout`)."""
+        conn, proc = self._conn, self._proc
+        self._conn = self._proc = None
         if proc is not None and proc.poll() is None:
             proc.kill()
             proc.wait()
+        if conn is not None and conn.sock is not None:
+            try:
+                conn.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def _open(self, url: str) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
+        u = urlsplit(url)
+        cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+        conn = cls(u.hostname, u.port, timeout=self.connect_timeout)
+        conn.connect()
+        conn.sock.settimeout(self.read_timeout)
+        conn.request("GET", (u.path or "/") + (f"?{u.query}" if u.query else ""))
+        resp = conn.getresponse()
+        if resp.status != 200:
+            conn.close()
+            raise OSError(f"HTTP {resp.status}")
+        return conn, resp
 
     def _run(self, gen: int, url: str, proc: subprocess.Popen) -> None:
+        conn = None
         try:
-            resp = urllib.request.urlopen(url, timeout=5)
+            conn, resp = self._open(url)
             with self._lock:
                 if gen != self._gen:
-                    resp.close()
+                    conn.close()
                     return
-                self._resp = resp
+                self._conn = conn
             while True:
                 chunk = resp.read(CHUNK)
                 if not chunk:
@@ -91,10 +116,12 @@ class Player:
                 proc.kill()
                 proc.wait()
         finally:
+            if conn is not None:
+                conn.close()
             with self._lock:
                 if gen == self._gen:
                     self._playing = False
-                    self._resp = self._proc = None
+                    self._conn = self._proc = None
 
 
 def make_server(player: Player, host: str, port: int) -> ThreadingHTTPServer:

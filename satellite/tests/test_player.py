@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 import player as pl  # noqa: E402
 
 SHORT = b"RIFF" + bytes(range(256)) * 40
+GAP_PART = b"\2" * 10000
 
 
 class _Source(BaseHTTPRequestHandler):
@@ -24,6 +25,17 @@ class _Source(BaseHTTPRequestHandler):
         self.end_headers()
         if self.path.startswith("/short"):
             self.wfile.write(SHORT)
+            return
+        if self.path.startswith("/gap"):        # pause plus longue que la connexion
+            self.wfile.write(GAP_PART)
+            self.wfile.flush()
+            time.sleep(1.5)
+            self.wfile.write(GAP_PART)
+            return
+        if self.path.startswith("/stall"):      # le serveur ne dit plus rien
+            self.wfile.write(b"\1" * 1000)
+            self.wfile.flush()
+            time.sleep(10)
             return
         try:  # /endless : 16 Ko toutes les 50 ms, sans fin
             while True:
@@ -125,3 +137,21 @@ def test_http_routes(source, tmp_path):
         assert _req(base, "POST", "/stop", {})[0] == 200   # au repos aussi
     finally:
         srv.shutdown()
+
+
+def test_stream_survives_a_gap_longer_than_connect_timeout(source, tmp_path):
+    out = tmp_path / "out.raw"
+    p = pl.Player(copy_cmd(out), connect_timeout=0.5)
+    p.play(f"{source}/gap")
+    assert wait_idle(p, 5) < 5
+    assert out.read_bytes() == GAP_PART * 2       # rien de perdu après la pause
+
+
+def test_stop_during_stall_is_fast(source, tmp_path):
+    p = pl.Player(copy_cmd(tmp_path / "out.raw"))
+    p.play(f"{source}/stall")
+    time.sleep(0.4)
+    t0 = time.time()
+    p.stop()
+    assert time.time() - t0 < 0.5
+    assert not p.playing
