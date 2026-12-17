@@ -474,7 +474,7 @@ export class HttpSource implements InputSource {
             configRoutes(requireAuth, integrationsHandler, proactiveHandler),
         );
         app.use('/voice', voiceRoutes(requireAuth));
-        app.use('/', miscRoutes(requireAuth, deviceHandler));
+        app.use('/', miscRoutes(requireAuth));
 
         return new Promise((resolve, reject) => {
             this.server = app

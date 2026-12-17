@@ -143,3 +143,57 @@ def test_speak_device_goes_to_satellite(sat, monkeypatch):
 def test_no_cast_discovery_in_satellite_mode(sat, monkeypatch):
     monkeypatch.setattr(tts, "_discover_cast", lambda name: pytest.fail("découverte Cast lancée"))
     tts._init_output()
+
+
+# ── POST /play (sonneries de minuteur relayées par l'orchestrateur) ──────────
+
+import json  # noqa: E402
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
+
+RINGTONE = b"RIFF" + b"\x01" * 3000
+
+
+def _post(path, body):
+    req = urllib.request.Request(f"http://127.0.0.1:{tts.SPEAK_PORT}{path}",
+                                 data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+@pytest.fixture
+def ringtone_url():
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(RINGTONE)))
+            self.end_headers()
+            self.wfile.write(RINGTONE)
+
+        def log_message(self, *_):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}/ringtones/bip.wav"
+    srv.shutdown()
+
+
+def test_play_endpoint(monkeypatch, ringtone_url):
+    got, done = [], threading.Event()
+    monkeypatch.setattr(tts, "play_audio_blocking",
+                        lambda audio, mime, stop: (got.append((audio, mime)), done.set()))
+    assert _post("/play", {"url": ringtone_url}) == 202
+    assert done.wait(3)
+    assert got == [(RINGTONE, "audio/wav")]
+
+
+def test_play_endpoint_rejects_missing_url():
+    assert _post("/play", {}) == 400
+    assert _post("/play", {"url": "file:///etc/passwd"}) == 400

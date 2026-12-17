@@ -17,14 +17,10 @@ import {
     addPreset,
     removePreset,
 } from '../../orchestrator/timerPresets';
-import { saveFcmToken } from '../../orchestrator/notify';
-import type { DeviceHandler } from '../InputSource';
+import { playAudioUrl, saveFcmToken } from '../../orchestrator/notify';
 import type { RequireAuth } from './helpers';
 
-export function miscRoutes(
-    requireAuth: RequireAuth,
-    deviceHandler?: DeviceHandler,
-): express.Router {
+export function miscRoutes(requireAuth: RequireAuth): express.Router {
     const r = express.Router();
 
     // ── Timers (read from shared data file) ──────────────────────────
@@ -75,23 +71,16 @@ export function miscRoutes(
         res.json({ success: true });
     });
 
-    // ── Chime cast (called internally by mcp-timer, NO AUTH) ─────────
-    // Receives { url } and casts the audio file to the default speaker.
+    // ── Sonnerie de minuteur (appelé par mcp-timer, SANS AUTH) ───────
+    // Reçoit { url } et la fait jouer par le serveur vocal (POST /play) sur
+    // sa sortie principale : le Pi en mode satellite, l'enceinte Cast sinon.
     r.post('/chime', async (req: any, res: any) => {
         const { url } = req.body ?? {};
-        if (!url || !deviceHandler) return res.json({ ok: false });
-        try {
-            await deviceHandler('cast_media', {
-                content_id: url,
-                content_type: 'audio/mpeg',
-                title: 'Minuteur',
-            });
-            Logger.info(`Chime cast: ${url}`);
-            return res.json({ ok: true });
-        } catch (e: any) {
-            Logger.error(`Chime cast failed: ${e.message}`);
-            return res.status(500).json({ error: e.message });
-        }
+        if (!url || typeof url !== 'string') return res.json({ ok: false });
+        const ok = await playAudioUrl(url);
+        if (ok) Logger.info(`Chime: ${url}`);
+        else Logger.warn(`Chime: voice pipeline unreachable (${url})`);
+        return res.json({ ok });
     });
 
     // ── Journal d'activité ───────────────────────────────────────────

@@ -769,10 +769,33 @@ def set_transcriber(fn) -> None:
     _transcriber = fn
 
 
+PLAY_MAX_BYTES = 20 * 1024 * 1024
+
+
+def _play_url(url: str) -> None:
+    """Télécharge un son (sonnerie de minuteur…) et le joue sur la sortie
+    principale — le Pi en mode satellite, l'enceinte Cast sinon."""
+    try:
+        r = requests.get(url, timeout=10)
+        r.raise_for_status()
+    except requests.RequestException as e:
+        log.warning(f"/play : téléchargement impossible ({url}) : {e}")
+        return
+    if len(r.content) > PLAY_MAX_BYTES:
+        log.warning(f"/play : son trop lourd ({len(r.content)} octets), ignoré")
+        return
+    mime = (r.headers.get("Content-Type") or "audio/mpeg").split(";")[0].strip()
+    log.info(f"Playing {url} ({mime})")
+    play_audio_blocking(r.content, mime, threading.Event())
+
+
 class _SpeakHandler(BaseHTTPRequestHandler):
     def do_POST(self):
-        if self.path.split("?")[0] == "/transcribe":
+        path = self.path.split("?")[0]
+        if path == "/transcribe":
             return self._transcribe()
+        if path == "/play":
+            return self._play()
         try:
             length = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(length))
@@ -788,6 +811,17 @@ class _SpeakHandler(BaseHTTPRequestHandler):
 
         if text:
             threading.Thread(target=speak, args=(text, device), daemon=True).start()
+
+    def _play(self) -> None:
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            url = json.loads(self.rfile.read(length) or b"{}").get("url")
+        except (ValueError, AttributeError):
+            url = None
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            return self._reply_json(400, {"error": "url http(s) attendue"})
+        self._reply_json(202, {"ok": True})
+        threading.Thread(target=_play_url, args=(url,), daemon=True).start()
 
     def _reply_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload).encode()

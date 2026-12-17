@@ -12,6 +12,11 @@ const SERVICE_ACCOUNT_FILE = dataPath('firebase-service-account.json');
 export const SPEAK_PIPELINE_URL =
     process.env.SPEAK_PIPELINE_URL ??
     `http://localhost:${process.env.SPEAK_PORT ?? '3001'}/speak`;
+// Même serveur : POST /play {url} joue un son sur la sortie principale.
+export const PLAY_PIPELINE_URL = SPEAK_PIPELINE_URL.replace(
+    /\/speak$/,
+    '/play',
+);
 
 export function saveFcmToken(token: string): void {
     writeFileSync(TOKEN_FILE, JSON.stringify({ token }));
@@ -119,12 +124,26 @@ export async function speakText(
     text: string,
     opts?: { device?: string },
 ): Promise<boolean> {
+    return postJson(
+        SPEAK_PIPELINE_URL,
+        opts?.device ? { text, device: opts.device } : { text },
+    );
+}
+
+/**
+ * Joue un son (URL, ex. sonnerie de minuteur) sur la sortie principale de la
+ * voix (`POST /play` du pipeline) : le Pi en mode satellite, l'enceinte Cast
+ * sinon. `false` sans lever si la voix est down.
+ */
+export async function playAudioUrl(url: string): Promise<boolean> {
+    return postJson(PLAY_PIPELINE_URL, { url });
+}
+
+function postJson(target: string, payload: object): Promise<boolean> {
     return new Promise((resolve) => {
         try {
-            const body = JSON.stringify(
-                opts?.device ? { text, device: opts.device } : { text },
-            );
-            const url = new URL(SPEAK_PIPELINE_URL);
+            const body = JSON.stringify(payload);
+            const url = new URL(target);
             const req = http.request(
                 {
                     hostname: url.hostname,
