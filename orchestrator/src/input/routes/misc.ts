@@ -20,6 +20,20 @@ import {
 import { playAudioUrl, saveFcmToken } from '../../orchestrator/notify';
 import type { RequireAuth } from './helpers';
 
+/** /chime est public : seules les sonneries servies par l'orchestrateur
+ * (`/ringtones/…`, cf mcp-timer) passent — jamais une URL quelconque. */
+function isRingtoneUrl(url: unknown): url is string {
+    if (typeof url !== 'string') return false;
+    try {
+        const u = new URL(url);
+        return (
+            /^https?:$/.test(u.protocol) && u.pathname.startsWith('/ringtones/')
+        );
+    } catch {
+        return false;
+    }
+}
+
 export function miscRoutes(requireAuth: RequireAuth): express.Router {
     const r = express.Router();
 
@@ -76,7 +90,7 @@ export function miscRoutes(requireAuth: RequireAuth): express.Router {
     // sa sortie principale : le Pi en mode satellite, l'enceinte Cast sinon.
     r.post('/chime', async (req: any, res: any) => {
         const { url } = req.body ?? {};
-        if (!url || typeof url !== 'string') return res.json({ ok: false });
+        if (!isRingtoneUrl(url)) return res.json({ ok: false });
         const ok = await playAudioUrl(url);
         if (ok) Logger.info(`Chime: ${url}`);
         else Logger.warn(`Chime: voice pipeline unreachable (${url})`);

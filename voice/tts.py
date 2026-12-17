@@ -22,6 +22,7 @@ import queue
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 import numpy as np
 import pychromecast
@@ -532,12 +533,15 @@ def wait_stream_end(
 
 def _wait_satellite_end(stream: PcmStream, stop_event: threading.Event) -> None:
     """Fin de lecture sur le Pi : flux fermé puis Pi au repos ; s'il ne répond
-    pas, la durée poussée fait foi. Garde-fou : durée + 6 s."""
+    pas, la durée poussée fait foi. Garde-fou : durée + 6 s. Si un flux plus
+    récent a pris la place, on rend la main sans arrêter le Pi."""
     if _satellite is None:
         return
     started = time.time()
     try:
         while not stop_event.is_set():
+            if _current_stream is not stream:
+                return                      # remplacée : la nouvelle lecture décide
             played = time.time() - started
             if stream.closed and played >= 0.3:
                 state = _satellite.playing()
@@ -549,7 +553,8 @@ def _wait_satellite_end(stream: PcmStream, stop_event: threading.Event) -> None:
                     break
             time.sleep(0.1)
     finally:
-        _satellite.stop()
+        if _current_stream is stream:       # ne jamais couper une lecture plus récente
+            _satellite.stop()
 
 
 def play_speeches(speeches, stop: threading.Event, cast=None, fallback: bool = True,
@@ -770,23 +775,40 @@ def set_transcriber(fn) -> None:
 
 
 PLAY_MAX_BYTES = 20 * 1024 * 1024
+PLAY_MAX_SECONDS = 30
+# /play ne télécharge que depuis cette machine (sonneries servies par
+# l'orchestrateur) : l'endpoint n'a pas d'auth, il ne doit pas servir de relais.
+_PLAY_HOSTS = {LOCAL_IP, "localhost", "127.0.0.1"}
+
+
+def _play_url_allowed(url: str) -> bool:
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return False
+    return u.scheme in ("http", "https") and u.hostname in _PLAY_HOSTS
 
 
 def _play_url(url: str) -> None:
     """Télécharge un son (sonnerie de minuteur…) et le joue sur la sortie
-    principale — le Pi en mode satellite, l'enceinte Cast sinon."""
+    principale — le Pi en mode satellite, l'enceinte Cast sinon. Taille et
+    durée de téléchargement bornées, pas de redirection."""
+    deadline = time.time() + PLAY_MAX_SECONDS
+    data = bytearray()
     try:
-        r = requests.get(url, timeout=10)
-        r.raise_for_status()
+        with requests.get(url, timeout=10, stream=True, allow_redirects=False) as r:
+            r.raise_for_status()
+            mime = (r.headers.get("Content-Type") or "audio/mpeg").split(";")[0].strip()
+            for chunk in r.iter_content(65536):
+                data += chunk
+                if len(data) > PLAY_MAX_BYTES or time.time() > deadline:
+                    log.warning(f"/play : son trop lourd ou trop lent ({url}), ignoré")
+                    return
     except requests.RequestException as e:
         log.warning(f"/play : téléchargement impossible ({url}) : {e}")
         return
-    if len(r.content) > PLAY_MAX_BYTES:
-        log.warning(f"/play : son trop lourd ({len(r.content)} octets), ignoré")
-        return
-    mime = (r.headers.get("Content-Type") or "audio/mpeg").split(";")[0].strip()
     log.info(f"Playing {url} ({mime})")
-    play_audio_blocking(r.content, mime, threading.Event())
+    play_audio_blocking(bytes(data), mime, threading.Event())
 
 
 class _SpeakHandler(BaseHTTPRequestHandler):
@@ -818,8 +840,8 @@ class _SpeakHandler(BaseHTTPRequestHandler):
             url = json.loads(self.rfile.read(length) or b"{}").get("url")
         except (ValueError, AttributeError):
             url = None
-        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
-            return self._reply_json(400, {"error": "url http(s) attendue"})
+        if not isinstance(url, str) or not _play_url_allowed(url):
+            return self._reply_json(400, {"error": "url http(s) de cette machine attendue"})
         self._reply_json(202, {"ok": True})
         threading.Thread(target=_play_url, args=(url,), daemon=True).start()
 

@@ -54,6 +54,19 @@ async function run(): Promise<void> {
         assert.deepStrictEqual(received, [{ path: '/play', body: { url } }]);
 
         assert.deepStrictEqual(await chime({}), { ok: false });
+        // Rien d'autre que les sonneries : pas de relais vers n'importe quelle URL
+        for (const bad of [
+            'http://169.254.169.254/latest/meta-data',
+            'http://10.0.0.101:10001/api/secrets',
+            'file:///etc/passwd',
+            'pas une url',
+        ]) {
+            assert.deepStrictEqual(
+                await chime({ url: bad }),
+                { ok: false },
+                bad,
+            );
+        }
         assert.strictEqual(received.length, 1);
 
         await new Promise((r) => voice.close(r));

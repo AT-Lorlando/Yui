@@ -70,7 +70,7 @@ def sat(monkeypatch):
 
 
 def closed_stream(pushed_s):
-    st = tts.PcmStream(24000)
+    st, _ = tts.open_stream(24000)           # flux courant, comme en vrai
     st.pushed_s = pushed_s
     st.close()
     return st
@@ -93,7 +93,7 @@ def test_wait_end_until_pi_idle(sat):
 
 def test_wait_end_stop_event_stops_pi(sat):
     sat.states = [True] * 100
-    st = tts.PcmStream(24000)
+    st, _ = tts.open_stream(24000)
     st.pushed_s = 5.0
     stop = threading.Event()
     threading.Timer(0.2, stop.set).start()
@@ -197,3 +197,54 @@ def test_play_endpoint(monkeypatch, ringtone_url):
 def test_play_endpoint_rejects_missing_url():
     assert _post("/play", {}) == 400
     assert _post("/play", {"url": "file:///etc/passwd"}) == 400
+
+
+def test_play_endpoint_rejects_foreign_host():
+    assert _post("/play", {"url": "http://203.0.113.5/ringtones/x.wav"}) == 400
+    assert _post("/play", {"url": "http://169.254.169.254/latest/meta-data"}) == 400
+
+
+@pytest.fixture
+def endless_url():
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.end_headers()
+            try:
+                while True:
+                    self.wfile.write(b"\0" * 65536)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, *_):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}/ringtones/sans-fin.wav"
+    srv.shutdown()
+
+
+def test_play_url_stops_past_the_size_limit(monkeypatch, endless_url):
+    played = []
+    monkeypatch.setattr(tts, "PLAY_MAX_BYTES", 200_000)
+    monkeypatch.setattr(tts, "play_audio_blocking", lambda *a: played.append(a))
+    t = threading.Thread(target=tts._play_url, args=(endless_url,), daemon=True)
+    t.start()
+    t.join(3)
+    assert not t.is_alive() and played == []
+
+
+def test_wait_end_does_not_stop_a_newer_stream(sat):
+    """Une lecture finie (carillon) ne coupe pas celle qui l'a remplacée (réponse)."""
+    sat.states = [True] * 200                  # le Pi lit… la nouvelle
+    old = closed_stream(0.2)
+    waiter = threading.Thread(target=tts.wait_stream_end, args=(old, threading.Event()))
+    waiter.start()
+    time.sleep(0.2)
+    tts.open_stream(24000)                     # une nouvelle lecture démarre
+    waiter.join(1)
+    assert not waiter.is_alive()
+    assert sat.stops == 0
