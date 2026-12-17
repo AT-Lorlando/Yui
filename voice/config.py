@@ -66,6 +66,10 @@ SAVE_AUDIO_DEBUG = os.getenv("SAVE_AUDIO_DEBUG", "").lower() in ("1", "true", "y
 AUDIO_DEBUG_DIR  = os.getenv("AUDIO_DEBUG_DIR", "data/audio-debug")
 
 TTS_SPEAKER = os.getenv("TTS_SPEAKER", "Salon")
+# Sortie de la voix : "cast" (enceinte Google `TTS_SPEAKER`) ou "satellite"
+# (le Pi du salon, `SATELLITE_URL`) — en satellite, rien ne sort ailleurs.
+VOICE_OUTPUT  = os.getenv("VOICE_OUTPUT", "").strip().lower() or "cast"
+SATELLITE_URL = os.getenv("SATELLITE_URL", "").strip().rstrip("/")
 LOCAL_IP    = os.getenv("LOCAL_IP", "10.0.0.101")
 TTS_PORT    = int(os.getenv("TTS_PORT", "18765"))
 SPEAK_PORT  = int(os.getenv("SPEAK_PORT", "3001"))
