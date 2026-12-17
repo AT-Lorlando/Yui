@@ -1,0 +1,14 @@
+[Unit]
+Description=Yui - lecteur du satellite (voix de Yui sur le ReSpeaker)
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /home/chuya/yui-player/player.py
+Restart=always
+RestartSec=2
+User=chuya
+WorkingDirectory=/home/chuya/yui-player
+
+[Install]
+WantedBy=multi-user.target
