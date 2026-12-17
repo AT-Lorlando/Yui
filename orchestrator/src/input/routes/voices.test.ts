@@ -2,6 +2,7 @@ import assert from 'assert';
 import express from 'express';
 import http from 'http';
 import { voiceRoutes } from './voice';
+import { ttsServerUrl } from '../ttsClient';
 
 process.on('unhandledRejection', () => {
     console.error('unhandled rejection');
@@ -21,6 +22,15 @@ interface Call {
 }
 
 async function run(): Promise<void> {
+    const fallback = 'http://localhost:18770/tts';
+    assert.equal(ttsServerUrl(undefined), fallback);
+    assert.equal(ttsServerUrl(''), fallback, 'TTS_SERVER_URL= vide en prod');
+    assert.equal(ttsServerUrl('  '), fallback);
+    assert.equal(
+        ttsServerUrl('http://10.0.0.5:18770/tts'),
+        'http://10.0.0.5:18770/tts',
+    );
+
     const calls: Call[] = [];
     let reply: () => Response = () =>
         new Response(JSON.stringify({ current: 'estelle' }), {

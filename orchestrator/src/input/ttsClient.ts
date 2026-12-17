@@ -3,8 +3,12 @@
 // réponse) et /voice/tts (mode appel de l'app). La voix vient du moteur (voix
 // choisie dans le Studio) : le nom envoyé ne sert qu'à XTTS.
 
-const TTS_SERVER_URL =
-    process.env.TTS_SERVER_URL ?? 'http://localhost:18770/tts';
+/** URL de POST /tts : une ligne vide dans .env vaut l'adresse par défaut. */
+export function ttsServerUrl(value: string | undefined): string {
+    return value?.trim() || 'http://localhost:18770/tts';
+}
+
+const TTS_SERVER_URL = ttsServerUrl(process.env.TTS_SERVER_URL);
 /** Racine du moteur (routes /voices). */
 export const TTS_ENGINE_URL = TTS_SERVER_URL.replace(/\/tts\/?$/, '');
 const TTS_SPEAKER = process.env.XTTS_SPEAKER ?? 'Lilya Stainthorpe';
