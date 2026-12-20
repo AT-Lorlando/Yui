@@ -11,7 +11,6 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { IrrigationController } from './IrrigationController';
 import { buildIrrigationTools } from './tools';
-import type { AmountKey } from './config';
 import Logger from './logger';
 
 const irrigation = new IrrigationController();
@@ -28,18 +27,6 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
 
-    if (!irrigation.isConfigured()) {
-        return {
-            content: [
-                {
-                    type: 'text',
-                    text: 'Irrigation non configurée. Renseigner TUYA_DEVICE_ID, TUYA_LOCAL_KEY et TUYA_DEVICE_IP dans .env.',
-                },
-            ],
-            isError: true,
-        };
-    }
-
     try {
         switch (name) {
             case 'irrigation_status': {
@@ -52,14 +39,21 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             }
 
             case 'irrigation_start': {
-                const target = String((args as any).target);
-                const amount = String((args as any).amount) as AmountKey;
-                const msg = await irrigation.startAmount(target, amount);
+                const a = (args ?? {}) as Record<string, unknown>;
+                const msg = await irrigation.start({
+                    target: String(a.target ?? 'all'),
+                    ...(a.amount ? { amount: String(a.amount) } : {}),
+                    ...(a.seconds != null
+                        ? { seconds: Number(a.seconds) }
+                        : {}),
+                    // Réservé aux programmes : absent du schéma vu par le LLM.
+                    ...(a.run ? { run: String(a.run) } : {}),
+                });
                 return { content: [{ type: 'text', text: msg }] };
             }
 
             case 'irrigation_stop': {
-                const target = String((args as any).target ?? 'all');
+                const target = String(args?.target ?? 'all');
                 const msg = await irrigation.stop(target);
                 return { content: [{ type: 'text', text: msg }] };
             }
@@ -92,11 +86,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 async function main() {
     Logger.info('Starting Irrigation MCP server...');
-    if (!irrigation.isConfigured()) {
-        Logger.warn(
-            'TUYA_DEVICE_ID / TUYA_LOCAL_KEY / TUYA_DEVICE_IP not set — tools will return config error',
-        );
-    }
+    irrigation.recover();
     const transport = new StdioServerTransport();
     await server.connect(transport);
     Logger.info('mcp-irrigation server running on stdio');
