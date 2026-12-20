@@ -76,6 +76,8 @@ export class Orchestrator {
     private collectedTools: CollectedTool[] = [];
     private servers: McpServerConfig[];
     private conversations: ConversationManager;
+    private closing = false;
+    private respawnMs = 5000;
 
     /** Snapshot near-live de l'état des appareils, rafraîchi en fond. */
     private deviceStateSnapshot: string = '';
@@ -108,6 +110,7 @@ export class Orchestrator {
                 Logger.error(
                     `Failed to connect to MCP server "${serverConfig.name}": ${error}`,
                 );
+                if (serverConfig.keepAlive) void this.respawn(serverConfig);
             }
         }
         Logger.info(
@@ -198,11 +201,27 @@ export class Orchestrator {
 
         await client.connect(transport);
         this.clients.set(config.name, client);
+        if (config.keepAlive)
+            client.onclose = () => {
+                // Fermé par nous (reconnexion, arrêt) : il n'est plus enregistré.
+                if (this.closing || this.clients.get(config.name) !== client)
+                    return;
+                Logger.error(`MCP server "${config.name}" died, respawning`);
+                this.forgetServer(config.name);
+                void this.respawn(config);
+            };
 
+        await this.registerTools(config.name, client);
+    }
+
+    private async registerTools(name: string, client: Client): Promise<void> {
         const { tools } = await client.listTools();
+        this.collectedTools = this.collectedTools.filter(
+            (ct) => ct.serverName !== name,
+        );
         for (const tool of tools) {
             this.collectedTools.push({
-                serverName: config.name,
+                serverName: name,
                 client,
                 tool: {
                     name: tool.name,
@@ -211,13 +230,44 @@ export class Orchestrator {
                 },
             });
             Logger.debug(
-                `Registered tool "${tool.name}" from server "${config.name}"`,
+                `Registered tool "${tool.name}" from server "${name}"`,
             );
         }
 
-        Logger.info(
-            `Connected to "${config.name}" — ${tools.length} tool(s) loaded`,
+        Logger.info(`Connected to "${name}" — ${tools.length} tool(s) loaded`);
+    }
+
+    /** Relit les outils d'un serveur en marche (leurs descriptions peuvent changer). */
+    async refreshTools(name: string): Promise<void> {
+        const client = this.clients.get(name);
+        if (client) await this.registerTools(name, client);
+    }
+
+    private forgetServer(name: string): void {
+        this.clients.delete(name);
+        this.collectedTools = this.collectedTools.filter(
+            (ct) => ct.serverName !== name,
         );
+    }
+
+    private async respawn(config: McpServerConfig): Promise<void> {
+        for (let i = 0; ; i++) {
+            await new Promise((r) =>
+                setTimeout(r, Math.min(this.respawnMs * 2 ** i, 60_000)),
+            );
+            if (this.closing || this.clients.has(config.name)) return;
+            const fresh = buildServerConfigs().find(
+                (s) => s.name === config.name,
+            );
+            try {
+                return await this.connectServer(fresh ?? config);
+            } catch (e) {
+                Logger.error(`Respawn of "${config.name}" failed: ${e}`);
+                const half = this.clients.get(config.name);
+                this.forgetServer(config.name);
+                await half?.close().catch(() => undefined);
+            }
+        }
     }
 
     /**
@@ -229,19 +279,16 @@ export class Orchestrator {
         const fresh = buildServerConfigs().find((s) => s.name === name);
         if (!fresh) return false;
 
+        // Oublié avant d'être fermé : sa fermeture n'est pas une panne.
         const existing = this.clients.get(name);
+        this.forgetServer(name);
         if (existing) {
             try {
                 await existing.close();
             } catch (e) {
                 Logger.warn(`reconnectServer: close "${name}" failed — ${e}`);
             }
-            this.clients.delete(name);
         }
-        // Drop this server's tools before re-registering them.
-        this.collectedTools = this.collectedTools.filter(
-            (ct) => ct.serverName !== name,
-        );
         // Keep the in-memory server list in sync for future reconnects.
         this.servers = this.servers.map((s) => (s.name === name ? fresh : s));
 
@@ -1071,6 +1118,7 @@ export class Orchestrator {
     }
 
     async shutdown(): Promise<void> {
+        this.closing = true;
         this.conversations.finalizeAll();
 
         for (const [name, client] of this.clients.entries()) {

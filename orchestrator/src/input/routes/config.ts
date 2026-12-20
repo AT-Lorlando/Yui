@@ -17,10 +17,7 @@ import {
     writeDataFile,
 } from '../../orchestrator/dataFiles';
 import { INTEGRATIONS_CATALOG } from '../../orchestrator/configCatalog';
-import {
-    loadIrrigationConfig,
-    saveIrrigationConfig,
-} from '../../orchestrator/irrigationConfig';
+import { readIrrigationConfig, writeIrrigationConfig } from '@yui/shared';
 import {
     getLastRemotePress,
     getRemotesSnapshot,
@@ -447,12 +444,22 @@ export function configRoutes(
     });
 
     r.get('/irrigation/config', requireAuth, (_req: any, res: any) => {
-        res.json(loadIrrigationConfig());
+        res.json(readIrrigationConfig());
     });
 
     r.put('/irrigation/config', requireAuth, (req: any, res: any) => {
         try {
-            const saved = saveIrrigationConfig(req.body);
+            const saved = writeIrrigationConfig(req.body);
+            // Les noms et les rôles sont dans la description des outils.
+            integrationsHandler
+                ?.refreshTools?.('mcp-irrigation')
+                .catch((e) =>
+                    Logger.warn(
+                        `[irrigation] outils non relus : ${
+                            (e as Error).message
+                        }`,
+                    ),
+                );
             res.json(saved);
         } catch (err) {
             res.status(400).json({

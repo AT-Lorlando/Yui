@@ -38,7 +38,8 @@ export function buildServerConfigs(): McpServerConfig[] {
             command: 'npx',
             args: ['-y', 'tavily-mcp@latest'],
         },
-        mcp('mcp-irrigation'),
+        // Lui seul arrête la pompe : il doit revenir s'il tombe.
+        { ...mcp('mcp-irrigation'), keepAlive: true },
     ];
 
     // Inject per-server env overrides from data/integrations.json (family B).

@@ -113,6 +113,8 @@ export interface PresenceHandler {
 /** Respawns an MCP server to pick up data/integrations.json edits. */
 export interface IntegrationsHandler {
     reconnect: (serverName: string) => Promise<boolean>;
+    /** Relit la liste d'outils d'un serveur dont la configuration a changé. */
+    refreshTools?: (serverName: string) => Promise<void>;
 }
 
 /** Reloads the proactive engine to apply data/proactive.json edits. */

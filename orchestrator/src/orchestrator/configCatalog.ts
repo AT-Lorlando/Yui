@@ -219,16 +219,32 @@ export const INTEGRATIONS_CATALOG: Record<string, CatalogKey[]> = {
     'mcp-irrigation': [
         {
             key: 'TUYA_DEVICE_IP',
-            label: 'IP device Tuya',
+            label: 'IP de la pompe Tuya',
             example: '10.0.0.70',
         },
-        { key: 'TUYA_DEVICE_ID', label: 'Device ID', example: '' },
+        { key: 'TUYA_DEVICE_ID', label: 'ID de la pompe', example: '' },
         {
             key: 'TUYA_VERSION',
             label: 'Version du protocole Tuya',
             example: '3.3',
         },
-        secret('TUYA_LOCAL_KEY', 'Clé locale Tuya'),
+        secret('TUYA_LOCAL_KEY', 'Clé locale de la pompe'),
+        {
+            key: 'TUYA_GATEWAY_IP',
+            label: 'IP de la passerelle des vannes',
+            example: '10.0.0.71',
+        },
+        {
+            key: 'TUYA_GATEWAY_ID',
+            label: 'ID de la passerelle',
+            example: '',
+        },
+        {
+            key: 'TUYA_GATEWAY_CID',
+            label: 'ID de la minuterie (node_id)',
+            example: '',
+        },
+        secret('TUYA_GATEWAY_KEY', 'Clé locale de la minuterie'),
     ],
     'mcp-yoji': [
         {

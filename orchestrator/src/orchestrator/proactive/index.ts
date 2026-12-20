@@ -11,6 +11,8 @@ import type { Event } from './events';
 import { PostitRegistry, createPostitFor } from './postits';
 import { isActionBlocked } from './guard';
 import { loadHistory } from '../history';
+import { readIrrigationConfig } from '@yui/shared';
+import { hasActivePrograms } from '../irrigation/due';
 import { loadAutomations } from '../automations';
 import { loadConfig, DEFAULT_PHRASE_PROMPT } from './config';
 import {
@@ -1447,9 +1449,14 @@ export class ProactiveEngine {
             now: nowMs,
             windowMs: this.cfg.automationGuardWindowMin * 60_000,
             history: loadHistory(),
-            enabledAutomationTags: loadAutomations()
-                .filter((a) => a.enabled && a.tag)
-                .map((a) => a.tag as string),
+            enabledAutomationTags: [
+                ...loadAutomations()
+                    .filter((a) => a.enabled && a.tag)
+                    .map((a) => a.tag as string),
+                ...(hasActivePrograms(readIrrigationConfig())
+                    ? ['irrigation']
+                    : []),
+            ],
         });
         if (blocked) {
             Logger.info(

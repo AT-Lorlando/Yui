@@ -23,6 +23,7 @@ import {
 import { sendNotification, speakText } from './orchestrator/notify';
 import { PresenceManager, getHomeCoords } from './orchestrator/presence';
 import { markWakeHandled } from './orchestrator/proactive/moments';
+import { IrrigationRunner } from './orchestrator/irrigation/runner';
 import { WakeupRunner, setWakeupRunner } from './orchestrator/wakeups/runner';
 import {
     CalendarRulesSync,
@@ -284,7 +285,10 @@ async function main() {
             automationsHandler,
             presenceHandler,
             conversationsHandler,
-            { reconnect: (name: string) => orchestrator.reconnectServer(name) },
+            {
+                reconnect: (name: string) => orchestrator.reconnectServer(name),
+                refreshTools: (name: string) => orchestrator.refreshTools(name),
+            },
             {
                 reload: () => proactive.reload(),
                 bricks: () => proactive.getBricks(),
@@ -372,6 +376,13 @@ async function main() {
     wakeups.start();
     setWakeupRunner(wakeups);
 
+    // Arrosage : programmes de la page Arrosage, l'un après l'autre
+    const irrigation = new IrrigationRunner({
+        callTool: (t, a) => orchestrator.callToolWithStatus(t, a ?? {}),
+        notify: sendNotification,
+    });
+    irrigation.start();
+
     // Règles d'agenda : matérialisées dans Google Calendar (démarrage, 04:00, à chaque modif)
     const calendarRules = new CalendarRulesSync({
         callTool: toolsCallTool(toolsHandler),
@@ -448,6 +459,7 @@ async function main() {
 
     const shutdown = async (signal: string) => {
         Logger.info(`Received ${signal}, shutting down…`);
+        irrigation.stop(); // d'abord : aucun départ pendant l'arrêt
         presence.stop();
         presenceRules.stop();
         wakeups.stop();

@@ -10,6 +10,8 @@ export interface McpServerConfig {
      * already-set var). See integrations.ts.
      */
     env?: Record<string, string>;
+    /** Relancé tout seul s'il s'arrête : d'autres que l'utilisateur en dépendent. */
+    keepAlive?: boolean;
 }
 
 export interface CollectedTool {
