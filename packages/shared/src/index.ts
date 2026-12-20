@@ -10,6 +10,8 @@ export * from './entities';
 export { EntityStore } from './EntityStore';
 export { GoogleAuth } from './GoogleAuth';
 export * from './dataPaths';
+export * from './irrigation';
+export * from './irrigationActive';
 export * from './wakeOnLan';
 export * from './serverUrl';
 export * from './smartThingsConfig';

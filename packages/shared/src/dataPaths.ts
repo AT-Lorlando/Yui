@@ -71,6 +71,8 @@ const REGISTRY: Record<string, DataCategory> = {
     'schedules.json': 'state',
     'phone-alarm.json': 'state',
     'wakeup-runs.json': 'state',
+    'irrigation-state.json': 'state',
+    'irrigation-active.json': 'state',
     'reminders-shadow.json': 'state',
     'calendar-rules-sync.json': 'state',
     'calendar-sources-cache.json': 'state',
