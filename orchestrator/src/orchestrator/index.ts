@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'async_hooks';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import {
     StdioClientTransport,
@@ -817,11 +818,16 @@ export class Orchestrator {
         toolName: string,
         args: Record<string, unknown> = {},
     ): Promise<{ result: unknown; isError: boolean }> {
-        this.lastToolError = false;
-        const result = await this.callTool(toolName, args);
-        return { result, isError: this.lastToolError };
+        const status = { isError: false };
+        const result = await this.toolStatus.run(status, () =>
+            this.callTool(toolName, args),
+        );
+        return { result, isError: status.isError };
     }
-    private lastToolError = false;
+    /** Un drapeau par appel : des appels simultanés ne se mélangent pas. */
+    private readonly toolStatus = new AsyncLocalStorage<{
+        isError: boolean;
+    }>();
 
     /** Guard-free path for AnimationManager loops (avoids self-cancel). */
     async callToolRaw(
@@ -886,7 +892,8 @@ export class Orchestrator {
             name: toolName,
             arguments: args,
         });
-        if (result.isError) this.lastToolError = true;
+        const status = this.toolStatus.getStore();
+        if (result.isError && status) status.isError = true;
 
         const textContent = (result.content as { type: string; text: string }[])
             .filter((c) => c.type === 'text')
