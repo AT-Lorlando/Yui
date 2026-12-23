@@ -60,9 +60,12 @@ const VALVE_MARGIN_MS = 5000;
 /** Temps laissé à un appareil : sans limite, un seul message perdu bloquerait
  *  tous les ordres suivants, arrêt compris. L'app abandonne au bout de 8 s. */
 const LIMITS = { openMs: 10_000, replyMs: 6_000, statusMs: 6_000 };
-/** Une vanne radio met quelques secondes à obéir. */
-const OPEN_CHECKS = 6;
+/** Une vanne radio met quelques secondes à obéir, et peut se taire un moment
+ *  juste après l'ordre (23/12 : deux relectures perdues, vanne coupée à 15 s). */
+const OPEN_CONFIRM_MS = 20_000;
 const OPEN_CHECK_MS = 1000;
+/** Borne indépendante de l'horloge, si elle recule. */
+const OPEN_MAX_READS = 25;
 const STOP_RETRY_MS = 10_000;
 const STOP_FAST_TRIES = 30;
 const STOP_SLOW_RETRY_MS = 60_000;
@@ -360,11 +363,14 @@ export class IrrigationController {
         run?: string,
     ): Promise<void> {
         const { device, dps, countdownDps } = channelOf(o.id);
+        const timed = !!countdownDps;
         const ms = seconds * 1000;
-        const margin = countdownDps ? VALVE_MARGIN_MS : 0;
+        const margin = timed ? VALVE_MARGIN_MS : 0;
         const uncertain = () =>
             new IrrigationError(
-                `${IRRIGATION_UNCERTAIN}, l'appareil ne répond plus. Yui referme dès que possible.`,
+                timed
+                    ? `${IRRIGATION_UNCERTAIN}, l'appareil ne répond pas : sa minuterie doit la fermer au bout de ${seconds} s.`
+                    : `${IRRIGATION_UNCERTAIN}, l'appareil ne répond pas : Yui l'arrête par précaution.`,
             );
         return this.withDevice(device, async (link) => {
             const prior = readIrrigationActive().runs[o.id];
@@ -377,24 +383,46 @@ export class IrrigationController {
             if (countdownDps) await link.set(countdownDps, seconds);
 
             // L'arrêt est prêt, sur disque et en minuterie, avant l'ouverture.
+            // Sa fin est fixée à l'ordre : une confirmation tardive ne la
+            // repousse pas (la pompe tournerait d'autant plus longtemps).
+            const endsAt = this.now() + ms;
             const note = (confirmed: boolean) => {
                 updateIrrigationActive((a) => {
-                    a.ends[o.id] = this.now() + ms;
+                    a.ends[o.id] = endsAt;
                     if (run) a.runs[o.id] = { key: run, confirmed };
                 });
-                this.arm(o.id, ms + margin);
+                this.arm(o.id, Math.max(0, endsAt - this.now()) + margin);
             };
             note(false);
             const ack = await link.set(dps, true).catch((e) => {
                 Logger.warn(`[irrigation] ouverture de ${o.id} : ${reason(e)}`);
                 return {} as Record<string, unknown>;
             });
+            Logger.info(
+                `[irrigation] ${o.id} : réponse à l'ouverture ${JSON.stringify(
+                    ack,
+                )}`,
+            );
             // tuyapi prend n'importe quel message pour une réponse : seule
             // la sortie elle-même dit si elle est ouverte.
+            // On relit tant qu'aucun arrêt n'est demandé et, pour la pompe,
+            // tant que sa durée n'est pas écoulée : l'arrêt attend derrière.
             const opened =
-                ack[dps] === true || (await this.readOpened(link, o));
+                ack[dps] === true ||
+                (await this.readOpened(
+                    link,
+                    o,
+                    () =>
+                        this.stopAsked.get(o.id) === asked &&
+                        (timed || this.now() < endsAt),
+                ));
             if (opened) return note(true);
+            if (this.stopAsked.get(o.id) !== asked)
+                throw new IrrigationError('arrêt demandé entre-temps.');
 
+            // Vanne illisible : sa minuterie la ferme, et l'arrêt reste armé
+            // à l'heure prévue. La pompe n'a que Yui : arrêt tout de suite.
+            if (opened === null && timed) throw uncertain();
             this.arm(o.id, 0);
             if (opened === null) throw uncertain();
             if (run) updateIrrigationActive((a) => delete a.runs[o.id]);
@@ -404,22 +432,38 @@ export class IrrigationController {
         });
     }
 
-    /** true = ouverte, false = lue fermée jusqu'au bout, null = illisible. */
+    /** true = ouverte, false = lue fermée en dernier, null = illisible.
+     *  Relit pendant OPEN_CONFIRM_MS au plus, tant que `goOn()`, et écrit
+     *  chaque relecture au journal. */
     private async readOpened(
         link: TuyaLink,
         o: IrrigationOutput,
+        goOn: () => boolean,
     ): Promise<boolean | null> {
-        let lost = 0;
-        for (let i = 0; i < OPEN_CHECKS && lost < 2; i++) {
-            if (i) await this.sleep(OPEN_CHECK_MS);
+        const until = this.now() + OPEN_CONFIRM_MS;
+        let last: boolean | null = null;
+        for (let i = 1; i <= OPEN_MAX_READS && goOn(); i++) {
             try {
-                if (isOn(await link.get(), o.id)) return true;
-                lost = 0;
-            } catch {
-                lost++; // réponse perdue : une deuxième lecture tranche
+                if (isOn(await link.get(), o.id)) {
+                    Logger.info(`[irrigation] ${o.id} ouverte, relecture ${i}`);
+                    return true;
+                }
+                last = false;
+            } catch (e) {
+                last = null;
+                Logger.info(
+                    `[irrigation] ${o.id} relecture ${i} : ${reason(e)}`,
+                );
             }
+            if (this.now() >= until) break;
+            await this.sleep(OPEN_CHECK_MS);
         }
-        return lost ? null : false;
+        Logger.info(
+            `[irrigation] ${o.id} ${
+                last === false ? 'toujours fermée' : 'illisible'
+            } à la dernière relecture`,
+        );
+        return last;
     }
 
     async stop(target = 'all'): Promise<string> {

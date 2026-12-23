@@ -102,7 +102,30 @@ const cases: [string, () => Promise<void>][] = [
         },
     ],
     [
-        'ouverture incertaine : refermée, et jamais refaite pour le même départ',
+        // 23/12 12:00 : réponse à l'ordre sans l'état, deux relectures perdues,
+        // vanne refermée au bout de 15 s au lieu de 40.
+        "une vanne muette quelques secondes après l'ordre est attendue",
+        async () => {
+            const { b, start } = setup();
+            let silent = 0;
+            b.hooks.set = (_d, _p, v) => {
+                if (v === true) silent = 5;
+            };
+            b.hooks.get = () => {
+                if (silent > 0) {
+                    silent--;
+                    throw new Error('muet');
+                }
+            };
+            assert.match(
+                await start({ target: 'V2', seconds: 40, run: 'v2@9' }),
+                /en marche/,
+            );
+            assert.strictEqual(readIrrigationActive().runs.V2?.confirmed, true);
+        },
+    ],
+    [
+        'vanne incertaine : laissée à sa minuterie, arrêtée à l’heure, jamais rouverte pour le même départ',
         async () => {
             const { b, start, opened } = setup();
             let mute = false;
@@ -115,15 +138,118 @@ const cases: [string, () => Promise<void>][] = [
                 if (mute) throw new Error('muet');
             };
             const run = { target: 'V2', seconds: 40, run: 'v2@1' };
-            await assert.rejects(() => start(run), /ouverture incertaine/);
+            const t0 = b.deps.now();
+            await assert.rejects(
+                () => start(run),
+                /ouverture incertaine.*minuterie/,
+            );
             mute = false;
             b.hooks.set = undefined;
-            await b.advance(0);
-            assert.strictEqual(b.state.vannes[2], false);
+            await b.advance(t0 + 44_000 - b.deps.now());
+            assert.strictEqual(b.state.vannes[2], true, 'coupée en avance');
+            await b.advance(1_001);
+            assert.strictEqual(b.state.vannes[2], false, 'pas arrêtée');
             await assert.rejects(() => start(run), /ouverture incertaine/);
             assert.strictEqual(opened('vannes:2=true'), 1);
             await start({ ...run, run: 'v2@2' });
             assert.strictEqual(opened('vannes:2=true'), 2);
+        },
+    ],
+    [
+        'pompe incertaine : arrêtée tout de suite, elle n’a pas de minuterie',
+        async () => {
+            const { b, start } = setup();
+            let mute = false;
+            b.hooks.set = (_d, _p, v) => {
+                if (v === true) mute = true;
+            };
+            b.hooks.get = () => {
+                if (mute) throw new Error('muet');
+            };
+            await assert.rejects(
+                () => start({ target: 'B', seconds: 120, run: 'b@1' }),
+                /ouverture incertaine.*précaution/,
+            );
+            mute = false;
+            b.hooks.set = undefined;
+            await b.advance(0);
+            assert.strictEqual(b.state.pompe[2], false);
+        },
+    ],
+    [
+        'pompe confirmée tard : arrêtée à l’heure prévue, pas plus tard',
+        async () => {
+            const { b, start } = setup();
+            let silent = 0;
+            b.hooks.set = (_d, _p, v) => {
+                if (v === true) silent = 3;
+            };
+            b.hooks.get = () => {
+                if (silent > 0) {
+                    silent--;
+                    throw new Error('muet');
+                }
+            };
+            const t0 = b.deps.now();
+            await start({ target: 'B', seconds: 5 });
+            await b.advance(t0 + 4_000 - b.deps.now());
+            assert.strictEqual(b.state.pompe[2], true, 'arrêtée trop tôt');
+            await b.advance(1_001);
+            assert.strictEqual(b.state.pompe[2], false, 'arrêtée trop tard');
+        },
+    ],
+    [
+        'pompe muette : la relecture ne dépasse pas la durée prévue',
+        async () => {
+            const { b, start } = setup();
+            let mute = false;
+            b.hooks.set = (_d, _p, v) => {
+                if (v === true) mute = true;
+            };
+            b.hooks.get = () => {
+                if (mute) throw new Error('muet');
+            };
+            const t0 = b.deps.now();
+            await assert.rejects(
+                () => start({ target: 'B', seconds: 5 }),
+                /précaution/,
+            );
+            assert.ok(
+                b.deps.now() - t0 <= 6_000,
+                `relu ${b.deps.now() - t0} ms`,
+            );
+        },
+    ],
+    [
+        "un arrêt demandé pendant la relecture n'attend pas sa fin",
+        async () => {
+            const { b, c, start } = setup();
+            let mute = false;
+            let sleeps = 0;
+            let stopping: Promise<string> | undefined;
+            b.hooks.set = (_d, _p, v) => {
+                if (v === true) mute = true;
+            };
+            b.hooks.get = () => {
+                if (mute) throw new Error('muet');
+            };
+            b.hooks.sleep = () => {
+                if (mute && ++sleeps === 3) {
+                    mute = false;
+                    stopping = c.stop('V2');
+                }
+            };
+            const t0 = b.deps.now();
+            await assert.rejects(
+                () => start({ target: 'V2', seconds: 40, run: 'v2@5' }),
+                /arrêt demandé/,
+            );
+            await stopping;
+            assert.strictEqual(b.state.vannes[2], false);
+            assert.ok(
+                b.deps.now() - t0 < 10_000,
+                `relecture poursuivie ${b.deps.now() - t0} ms`,
+            );
         },
     ],
     [

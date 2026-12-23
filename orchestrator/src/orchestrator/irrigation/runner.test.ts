@@ -244,7 +244,8 @@ async function run() {
         assert.match(b.notes[0], /12:00/);
     }
 
-    // ouverture incertaine : pas refaite, dite, et la suivante part
+    // vanne incertaine : pas refaite, dite avec sa minuterie, et la suivante
+    // attend sa fin (deux vannes ne coulent pas ensemble)
     {
         reset();
         setConfig();
@@ -252,17 +253,42 @@ async function run() {
         const r = new IrrigationRunner(b.deps);
         await r.tick();
         b.set(at(19, 12, 0));
-        b.hooks.start = (id) =>
-            id === 'V1'
+        let v2At = 0;
+        b.hooks.start = (id) => {
+            if (id === 'V2') v2At = b.clock();
+            return id === 'V1'
                 ? {
                       isError: true,
                       result: 'Error: Fougère : ouverture incertaine, muet.',
                   }
                 : undefined;
+        };
         await r.tick();
         assert.deepStrictEqual(b.calls, ['start V1 20', 'start V2 40']);
+        assert.ok(v2At >= at(19, 12, 0, 20), 'la suivante est partie trop tôt');
         assert.strictEqual(b.notes.length, 1);
         assert.match(b.notes[0], /Fougère.*12:00/);
+        assert.match(b.notes[0], /minuterie/);
+    }
+
+    // pompe incertaine : dite, arrêtée par précaution, la suivante part
+    {
+        reset();
+        setConfig();
+        const b = bench(at(19, 19, 59, 50));
+        const r = new IrrigationRunner(b.deps);
+        await r.tick();
+        b.set(at(19, 20, 0));
+        b.hooks.start = () => ({
+            isError: true,
+            result: 'Error: Bonsaï : ouverture incertaine, muet.',
+        });
+        await r.tick();
+        assert.deepStrictEqual(b.calls, ['start B 120']);
+        assert.ok(b.clock() < at(19, 20, 1), 'a attendu une pompe arrêtée');
+        assert.strictEqual(b.notes.length, 1);
+        assert.match(b.notes[0], /Bonsaï.*20:00/);
+        assert.match(b.notes[0], /précaution/);
     }
 
     // chaque départ garde la même clé, d'un essai à l'autre et après un redémarrage

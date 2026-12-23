@@ -5,6 +5,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
+    IRRIGATION_CHANNELS,
     IRRIGATION_UNCERTAIN,
     dataPath,
     readIrrigationActive,
@@ -261,12 +262,21 @@ export class IrrigationRunner {
                 } essai ${i}/${START_TRIES} : ${String(result)}`,
             );
             if (String(result).includes(IRRIGATION_UNCERTAIN)) {
+                // Une vanne a sa minuterie : elle coule peut-être, la suivante
+                // attend. La pompe, elle, vient d'être arrêtée par précaution.
+                const timed = !!IRRIGATION_CHANNELS.find(
+                    (c) => c.id === run.outputId,
+                )?.countdownDps;
                 await this.tell(
-                    `${name} : Yui ne sait pas si ${what} de ${clock(
-                        run.at,
-                    )} a eu lieu, l'appareil ne répond plus. Vérifie sur place.`,
+                    timed
+                        ? `${name} : Yui n'a pas pu confirmer ${what} de ${clock(
+                              run.at,
+                          )}, l'appareil ne répond pas. Si la vanne s'est ouverte, sa minuterie doit la fermer au bout de ${seconds} s.`
+                        : `${name} : Yui ne sait pas si ${what} de ${clock(
+                              run.at,
+                          )} a eu lieu, l'appareil ne répond plus. Yui l'arrête par précaution ; vérifie sur place.`,
                 );
-                return null;
+                return timed ? seconds : null;
             }
             if (i < START_TRIES) await this.sleep(START_RETRY_MS);
         }
