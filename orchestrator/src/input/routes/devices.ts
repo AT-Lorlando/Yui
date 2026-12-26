@@ -102,15 +102,36 @@ export function deviceRoutes(
         })),
     );
 
+    /**
+     * Comme `callWith`, avec le drapeau d'erreur du MCP : un échec (bridge
+     * injoignable, serrure qui refuse) répond 502 {error}, jamais un 200 que
+     * l'app et les widgets prendraient pour un succès.
+     */
+    const callChecked =
+        (tool: string, args: (req: any) => Record<string, unknown>) =>
+        async (req: any, res: any) => {
+            if (!toolsHandler) return callWith(tool, args)(req, res);
+            try {
+                const { result, isError } = await toolsHandler.callWithStatus(
+                    tool,
+                    args(req),
+                );
+                if (isError) res.status(502).json({ error: String(result) });
+                else res.json(result);
+            } catch (e: any) {
+                res.status(500).json({ error: e.message });
+            }
+        };
+
     // ── Doors ─────────────────────────────────────────────────────────
     dev.get('/doors', call('list_doors'));
     dev.post(
         '/doors/:id/lock',
-        callWith('lock_door', (req) => ({ nukiId: +req.params.id })),
+        callChecked('lock_door', (req) => ({ nukiId: +req.params.id })),
     );
     dev.post(
         '/doors/:id/unlock',
-        callWith('unlock_door', (req) => ({ nukiId: +req.params.id })),
+        callChecked('unlock_door', (req) => ({ nukiId: +req.params.id })),
     );
 
     // ── Spotify ───────────────────────────────────────────────────────

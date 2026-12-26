@@ -1,6 +1,7 @@
 import axios from 'axios';
 import NukiBridge from './NukiBridge';
 import Logger from './logger';
+import { checkLockAction } from './lockResult';
 
 interface DoorEntry {
     nukiId: number;
@@ -187,6 +188,7 @@ export default class NukiController {
                     response.data,
                 )}`,
             );
+            checkLockAction(response.data);
             return response.data;
         } catch (error) {
             if (axios.isAxiosError(error)) {
