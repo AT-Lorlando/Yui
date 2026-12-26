@@ -647,6 +647,16 @@ assert.strictEqual(
             { date: '2026-12-01', events: [{ title: 'A' }, { title: 'B' }] },
             { date: '2026-12-02', events: [] },
             {
+                date: '2026-12-03',
+                events: [
+                    { title: 'Tard', start: '18:00' },
+                    { title: 'Tôt', start: '08:00', color: '#AABBCC' },
+                    { title: 'Congé', allDay: true },
+                    { title: 'Midi', start: '12:00' },
+                    { title: 'Soir', start: '20:00' },
+                ],
+            },
+            {
                 date: '2026-12-07',
                 events: [{ title: 'S', calendar: 'Numéros de semaine' }],
             },
@@ -656,7 +666,25 @@ assert.strictEqual(
     )!;
     assert.strictEqual(m.from, '2026-12-01');
     assert.strictEqual(m.to, '2027-01-31');
-    assert.deepStrictEqual(m.counts, { '2026-12-01': 2, '2027-01-31': 1 });
+    assert.deepStrictEqual(m.counts, {
+        '2026-12-01': 2,
+        '2026-12-03': 5,
+        '2027-01-31': 1,
+    });
+    // Titres : journées entières d'abord, puis par heure, 3 au plus (le
+    // reste se déduit des compteurs) ; jamais les numéros de semaine.
+    assert.deepStrictEqual(m.events, {
+        '2026-12-01': [
+            { title: 'A', color: null, allDay: false },
+            { title: 'B', color: null, allDay: false },
+        ],
+        '2026-12-03': [
+            { title: 'Congé', color: null, allDay: true },
+            { title: 'Tôt', color: '#aabbcc', allDay: false },
+            { title: 'Midi', color: null, allDay: false },
+        ],
+        '2027-01-31': [{ title: 'Fin', color: null, allDay: false }],
+    });
     assert.deepStrictEqual(m.holidays, {
         '2026-12-25': 'Noël',
         '2027-01-01': "Jour de l'an",

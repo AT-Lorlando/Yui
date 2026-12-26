@@ -178,6 +178,8 @@ export interface WidgetSummary {
         to: string;
         ok: boolean;
         counts: Record<string, number>;
+        /** ≤ MAX_MONTH_EVENTS_PER_DAY titres par jour ; le reste = counts − longueur. */
+        events: Record<string, WidgetMonthEvent[]>;
         holidays: Record<string, string>;
     } | null;
     /** Post-its et tâches en cours de Yoji (widget À faire). */
@@ -209,7 +211,15 @@ export interface WidgetAgendaEvent {
 }
 
 export const MAX_EVENTS_PER_DAY = 8;
+export interface WidgetMonthEvent {
+    title: string;
+    /** Couleur de la source (#rrggbb) ; null si inconnue. */
+    color: string | null;
+    allDay: boolean;
+}
+
 export const AGENDA_DAYS = 7;
+export const MAX_MONTH_EVENTS_PER_DAY = 3;
 export const MAX_AGENDA_EVENTS_PER_DAY = 6;
 export const MAX_FORECAST = 6;
 export const MAX_POSTITS = 12;
@@ -501,8 +511,9 @@ export function buildAgendaSection(
 }
 
 /**
- * Compteurs par jour d'aujourd'hui à la fin de la fenêtre lue, et fériés du
- * mois courant et du suivant (calculés, donc aussi pour les jours passés).
+ * Compteurs et premiers titres par jour, d'aujourd'hui à la fin de la fenêtre
+ * lue, et fériés du mois courant et du suivant (calculés, donc aussi pour les
+ * jours passés).
  */
 export function buildMonthSection(
     agenda: SummaryParts['agenda'],
@@ -511,16 +522,23 @@ export function buildMonthSection(
     if (!Array.isArray(agenda)) return null;
     const today = localYmd(now);
     const counts: Record<string, number> = {};
+    const events: Record<string, WidgetMonthEvent[]> = {};
     let to = today;
-    for (const [date, events] of agendaByDate(agenda)) {
+    for (const [date, raw] of agendaByDate(agenda)) {
         if (date < today) continue;
         if (date > to) to = date;
-        const n = events
+        const evs = raw
             .map(agendaEvent)
             .filter(
-                (e) => e && !(e.calendar && WEEK_CAL_RE.test(e.calendar)),
-            ).length;
-        if (n > 0) counts[date] = n;
+                (e): e is NonNullable<ReturnType<typeof agendaEvent>> =>
+                    !!e && !(e.calendar && WEEK_CAL_RE.test(e.calendar)),
+            )
+            .sort(byStart);
+        if (evs.length === 0) continue;
+        counts[date] = evs.length;
+        events[date] = evs
+            .slice(0, MAX_MONTH_EVENTS_PER_DAY)
+            .map((e) => ({ title: e.title, color: e.color, allDay: e.allDay }));
     }
     const y = now.getFullYear();
     const m = now.getMonth();
@@ -532,7 +550,7 @@ export function buildMonthSection(
             if (date >= first && date <= last) holidays[date] = name;
         }
     }
-    return { from: today, to, ok: true, counts, holidays };
+    return { from: today, to, ok: true, counts, events, holidays };
 }
 
 /** Post-its (ordre Yoji) et tâches en cours, bornés. */
