@@ -8,6 +8,7 @@ import * as fs from 'fs';
 import { dataPath } from '@yui/shared';
 import type { DayPlan } from '../schedule/dayPlan';
 import { localYmd } from '../schedule/dayPlan';
+import type { TechoCard } from '../techo/cards';
 import {
     buildWidgetSummary,
     type MailTriage,
@@ -38,6 +39,8 @@ export interface WidgetSummaryDeps {
     parcels?: () => unknown[];
     mailTriage?: () => MailTriage | null;
     heldCount?: () => number;
+    /** Cartes ouvertes de Techō ; lève si Techō est injoignable. */
+    tasks?: () => Promise<TechoCard[]>;
     now?: () => Date;
 }
 
@@ -135,6 +138,7 @@ export function createWidgetSummaryProvider(
             held,
             postits,
             doing,
+            tasks,
         ] = await Promise.all([
             tool('list_doors'),
             tool('list_lights'),
@@ -157,6 +161,9 @@ export function createWidgetSummaryProvider(
             local(deps.heldCount),
             tool('list_postits'),
             tool('list_tasks', { state: 'in_progress', limit: 20 }),
+            deps.tasks
+                ? withDeadline(deps.tasks, deadline)
+                : Promise.resolve(null),
         ]);
 
         let presence: string | null = null;
@@ -192,6 +199,7 @@ export function createWidgetSummaryProvider(
                     postits === null && doing === null
                         ? null
                         : { postits, doing },
+                tasks,
             },
             now,
         );

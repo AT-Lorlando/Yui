@@ -46,9 +46,8 @@ export function techoRoutes(requireAuth: RequireAuth): express.Router {
             const done = req.body?.done !== false;
             const out = await completeCard(String(req.params.id), done);
             if (out.ok) return res.json({ card: out.value });
-            res.status(out.reason === 'off' ? 503 : 502).json({
-                error: out.message,
-            });
+            const status = { off: 503, missing: 404 }[out.reason as string];
+            res.status(status ?? 502).json({ error: out.message });
         },
     );
 

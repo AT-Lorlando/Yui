@@ -121,7 +121,8 @@ export const YOJI_TOOLS = [
     {
         name: 'list_tasks',
         description:
-            'List tasks, compact: open tasks (in_progress, todo, backlog) unless a state is given, ' +
+            'List PROJECT tasks tracked in Yoji (personal to-dos and reminders live in Techō: techo_list). ' +
+            'Compact: open tasks (in_progress, todo, backlog) unless a state is given, ' +
             'at most `limit` (default 40). Returns {total, shown, tasks[{id,title,state,project,priority,tags}]}; ' +
             'descriptions only with detail=true. Filter by project or state when the list is cut.',
         inputSchema: {
@@ -150,7 +151,8 @@ export const YOJI_TOOLS = [
     },
     {
         name: 'create_task',
-        description: 'Create a task.',
+        description:
+            'Create a PROJECT task in Yoji. A personal to-do or reminder goes to Techō (techo_add).',
         inputSchema: {
             type: 'object' as const,
             properties: {
@@ -255,17 +257,23 @@ export const YOJI_TOOLS = [
     {
         name: 'list_postits',
         description:
-            'Post-its Yoji : la liste EXACTE des petites choses à penser de Jérémy (rappels, papiers, courses) — pas des tâches de projet. ' +
-            "À appeler pour « liste mes post-its », « qu'est-ce que j'ai à faire », « mes rappels ». " +
-            "Énumère-les tels quels (un par ligne, texte complet), n'invente ni contexte ni détail absent.",
-        inputSchema: { type: 'object' as const, properties: {}, required: [] },
+            'Anciens post-its Yoji, pour le connecteur et le résumé des widgets ' +
+            '(les choses à faire de Jérémy sont dans Techō).',
+        inputSchema: {
+            type: 'object' as const,
+            'x-audience': ['system'],
+            properties: {},
+            required: [],
+        },
     },
     {
         name: 'create_postit',
         description:
-            'Crée un post-it Yoji — pour tout rappel personnel de Jérémy (« rappelle-moi de… », « pense à… »). JAMAIS pour une tâche de projet.',
+            "Crée un post-it Yoji pour un événement d'une autre application " +
+            '(un rappel dicté va dans Techō).',
         inputSchema: {
             type: 'object' as const,
+            'x-audience': ['system'],
             properties: {
                 title: {
                     type: 'string',

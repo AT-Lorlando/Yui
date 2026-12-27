@@ -31,6 +31,7 @@ async function run(): Promise<void> {
     let clock = new Date(2026, 11, 1, 10, 0);
     const calls: string[] = [];
     let weatherFails = false;
+    let techoFails = false;
     const provider = createWidgetSummaryProvider(
         {
             now: () => clock,
@@ -86,6 +87,10 @@ async function run(): Promise<void> {
             parcels: () => [],
             mailTriage: () => null,
             heldCount: () => 4,
+            tasks: async () => {
+                if (techoFails) throw new Error('Techō injoignable');
+                return [];
+            },
         },
         { deadlineMs: 50 },
     );
@@ -113,6 +118,8 @@ async function run(): Promise<void> {
     assert.deepStrictEqual(s1.todos!.postits, [
         { id: 'p1', title: 'Pain', ageDays: 1 },
     ]);
+    assert.deepStrictEqual(s1.tasks, { items: [], more: 0 });
+    assert.ok(!s1.failed.includes('tasks'));
     assert.strictEqual(s1.agenda, null, 'agenda KO → section en échec');
     assert.ok(s1.failed.includes('agenda'));
     assert.ok(
@@ -124,8 +131,12 @@ async function run(): Promise<void> {
     const weatherCalls = () =>
         calls.filter((c) => c === 'get_current_weather').length;
     clock = new Date(2026, 11, 1, 10, 5);
-    await provider();
+    techoFails = true;
+    const s2 = await provider();
     assert.strictEqual(weatherCalls(), 1, 'cache 10 min');
+    // Techō injoignable : en échec, jamais « rien à faire ».
+    assert.strictEqual(s2.tasks, null);
+    assert.ok(s2.failed.includes('tasks'));
     // Après 10 min, relue ; la source tombe → dernière valeur (< 1 h)
     clock = new Date(2026, 11, 1, 10, 11);
     weatherFails = true;

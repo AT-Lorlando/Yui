@@ -33,6 +33,7 @@ import { toolsCallTool } from './input/routes/schedule';
 import { buildAgenda } from './input/routes/calendar';
 import { getDayPlans } from './orchestrator/schedule/service';
 import { listParcels } from './orchestrator/deliveries/tracker';
+import { fetchCards } from './orchestrator/techo/cards';
 import {
     createWidgetSummaryProvider,
     readTimersFile,
@@ -454,6 +455,11 @@ async function main() {
             parcels: () => listParcels(),
             mailTriage: () => proactive.getTriageSummary(),
             heldCount: () => proactive.heldList().length,
+            tasks: async () => {
+                const r = await fetchCards('open');
+                if (!r.ok) throw new Error(r.message);
+                return r.value;
+            },
         }),
     );
 

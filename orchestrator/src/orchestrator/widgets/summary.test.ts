@@ -548,6 +548,7 @@ assert.strictEqual(
         'parcels',
         'player',
         'presence',
+        'tasks',
         'timers',
         'todos',
         'wakeup',
@@ -568,9 +569,11 @@ assert.strictEqual(
             parcels: [],
             mail: { triage: null, held: 0 },
             todos: { postits: [], doing: { total: 0, tasks: [] } },
+            tasks: [],
         },
         now,
     );
+    assert.deepStrictEqual(s.tasks, { items: [], more: 0 });
     assert.strictEqual(s.wakeup, null);
     assert.strictEqual(s.door, null);
     assert.strictEqual(s.days, null);
@@ -788,6 +791,65 @@ assert.strictEqual(
     assert.strictEqual(s.wakeup!.brief, true);
     assert.ok(s.failed.includes('todos'));
     assert.ok(s.failed.includes('agenda'));
+}
+
+// ── Tâches Techō (widget À faire) : mur + datées ou urgentes des listes ────
+{
+    const task = (id: string, over: Record<string, unknown> = {}) => ({
+        id,
+        title: `Tâche ${id}`,
+        body: 'détail jamais envoyé',
+        tags: [] as string[],
+        list: null as string | null,
+        dueDate: null as string | null,
+        dueTime: null as string | null,
+        state: 'open' as const,
+        doneAt: null,
+        createdAt: 0,
+        ...over,
+    });
+    const { tasks } = buildWidgetSummary(
+        {
+            ...empty,
+            tasks: [
+                task('libre'),
+                task('courses', { list: 'courses' }),
+                task('retard', { dueDate: '2026-11-29' }),
+                task('urgent', { list: 'courses', tags: ['urgent'] }),
+                ...Array.from({ length: 14 }, (_, i) => task(`n${i}`)),
+            ],
+        },
+        now,
+    );
+    assert.deepStrictEqual(tasks!.items.slice(0, 2), [
+        {
+            id: 'retard',
+            title: 'Tâche retard',
+            dueDate: '2026-11-29',
+            dueTime: null,
+            urgent: false,
+        },
+        {
+            id: 'urgent',
+            title: 'Tâche urgent',
+            dueDate: null,
+            dueTime: null,
+            urgent: true,
+        },
+    ]);
+    assert.strictEqual(tasks!.items.length, 12);
+    assert.strictEqual(tasks!.more, 5, 'la liste de courses ne compte pas');
+
+    // Un titre trop long se coupe entre deux mots, et se voit coupé.
+    const long = 'Renvoyer le contrat signé et ses annexes '.repeat(3).trim();
+    const cut = buildWidgetSummary(
+        { ...empty, tasks: [task('long', { title: long })] },
+        now,
+    ).tasks!.items[0].title;
+    assert.strictEqual(
+        cut,
+        'Renvoyer le contrat signé et ses annexes Renvoyer le contrat signé et ses…',
+    );
 }
 
 console.log('widgets/summary.test.ts OK');

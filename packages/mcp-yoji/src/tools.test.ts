@@ -67,6 +67,23 @@ function run(): void {
         5,
     );
 
+    // Rappels et choses à faire vont dans Techō : le LLM ne voit plus les
+    // post-its Yoji (l'appel direct reste possible).
+    for (const name of ['list_postits', 'create_postit']) {
+        const t = YOJI_TOOLS.find((x) => x.name === name)!;
+        assert.deepStrictEqual(
+            (t.inputSchema as any)['x-audience'],
+            ['system'],
+            name,
+        );
+    }
+    for (const name of ['list_tasks', 'create_task'])
+        assert.match(
+            YOJI_TOOLS.find((x) => x.name === name)!.description,
+            /Techō/,
+            `${name} renvoie vers Techō pour le personnel`,
+        );
+
     console.log('All tools tests passed');
 }
 

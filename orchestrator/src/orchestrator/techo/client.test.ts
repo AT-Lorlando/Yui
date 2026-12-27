@@ -150,9 +150,9 @@ async function main() {
         'http://techo.test/v1/cards/c%201/complete',
     );
     assert.strictEqual(calls[0].init.body, '{"done":true}');
-    // 404 sur une carte = vraie erreur (pas « non supporté »)
+    // 404 sur une carte : introuvable (pas « non supporté », pas une panne)
     const nf = await completeCard('zz', true, fake(404, {}), env);
-    assert.ok(!nf.ok && nf.reason === 'error');
+    assert.ok(!nf.ok && nf.reason === 'missing');
     console.log('techo/client.test OK');
 }
 

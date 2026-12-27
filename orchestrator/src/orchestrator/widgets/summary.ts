@@ -14,6 +14,8 @@ import {
     localYmd,
     type DayPlan,
 } from '../schedule/dayPlan';
+import { isTask, isUrgent, sortTasks, type TechoCard } from '../techo/cards';
+import { clipWords } from '../text';
 
 /** Résumé du courrier, sans analyse LLM (`getTriageSummary`). */
 export interface MailTriage {
@@ -56,6 +58,8 @@ export interface SummaryParts {
     } | null;
     /** `list_postits` + `list_tasks {state:'in_progress'}` bruts (Yoji). */
     todos?: { postits: unknown; doing: unknown } | null;
+    /** Cartes ouvertes de Techō ; null = Techō injoignable. */
+    tasks?: TechoCard[] | null;
 }
 
 export type WeatherIcon =
@@ -114,7 +118,8 @@ export type SummarySection =
     | 'mail'
     | 'agenda'
     | 'month'
-    | 'todos';
+    | 'todos'
+    | 'tasks';
 
 export interface WidgetSummary {
     generatedAt: string;
@@ -182,7 +187,18 @@ export interface WidgetSummary {
         events: Record<string, WidgetMonthEvent[]>;
         holidays: Record<string, string>;
     } | null;
-    /** Post-its et tâches en cours de Yoji (widget À faire). */
+    /** Tâches Techō : en retard, urgentes, datées, puis les autres. */
+    tasks?: {
+        items: Array<{
+            id: string;
+            title: string;
+            dueDate: string | null;
+            dueTime: string | null;
+            urgent: boolean;
+        }>;
+        more: number;
+    } | null;
+    /** Post-its et tâches en cours de Yoji (widget À faire des anciens APK). */
     todos?: {
         postits: Array<{ id: string; title: string; ageDays: number }>;
         postitsMore: number;
@@ -224,6 +240,9 @@ export const MAX_AGENDA_EVENTS_PER_DAY = 6;
 export const MAX_FORECAST = 6;
 export const MAX_POSTITS = 12;
 export const MAX_DOING = 6;
+export const MAX_TASKS = 12;
+/** Places gardées pour « À venir » : dix tâches ne cachent pas un rendez-vous. */
+const POINT_UPCOMING = 2;
 const COLOR = /^#[0-9a-f]{6}$/i;
 export const MAX_TITLE = 80;
 export const MAX_TIMERS = 8;
@@ -594,6 +613,24 @@ export function buildTodos(
     };
 }
 
+function buildTasks(
+    cards: SummaryParts['tasks'],
+    today: string,
+): WidgetSummary['tasks'] {
+    if (!cards) return null;
+    const list = sortTasks(cards.filter(isTask), today);
+    return {
+        items: list.slice(0, MAX_TASKS).map((c) => ({
+            id: c.id,
+            title: clipWords(c.title, MAX_TITLE),
+            dueDate: c.dueDate,
+            dueTime: c.dueTime,
+            urgent: isUrgent(c),
+        })),
+        more: Math.max(0, list.length - MAX_TASKS),
+    };
+}
+
 const SOURCE_LABELS: Record<string, string> = {
     spotify: 'Spotify',
     airplay: 'AirPlay',
@@ -832,6 +869,7 @@ export function buildWidgetSummary(
         agenda: section('agenda', () => buildAgendaSection(parts.agenda, now)),
         month: section('month', () => buildMonthSection(parts.agenda, now)),
         todos: section('todos', () => buildTodos(parts.todos ?? null)),
+        tasks: section('tasks', () => buildTasks(parts.tasks, localYmd(now))),
     };
     return summary;
 }

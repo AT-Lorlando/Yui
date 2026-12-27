@@ -22,8 +22,9 @@ export type TechoResult<T> =
     | { ok: true; value: T }
     | {
           ok: false;
-          /** off = non configuré ; unsupported = Techō sans échéances (404). */
-          reason: 'off' | 'unsupported' | 'error';
+          /** off = non configuré ; unsupported = Techō sans échéances (404) ;
+           *  missing = carte inconnue ou supprimée. */
+          reason: 'off' | 'unsupported' | 'missing' | 'error';
           message: string;
       };
 
@@ -39,7 +40,7 @@ export function techoConfig(
     return url && token ? { url, token } : null;
 }
 
-const str = (v: unknown): string | null =>
+export const str = (v: unknown): string | null =>
     typeof v === 'string' && v.trim() ? v : null;
 
 /** Carte de la réponse Techō → forme compacte ; null si inexploitable. */
@@ -71,7 +72,7 @@ export function parseDueCard(raw: unknown): TechoDueCard | null {
     };
 }
 
-async function call(
+export async function call(
     path: string,
     init: RequestInit = {},
     fetchImpl: typeof fetch = fetch,
@@ -101,6 +102,12 @@ async function call(
                 message:
                     'Techō ne gère pas encore les échéances (version à déployer)',
             };
+        if (res.status === 404 && path.startsWith('/cards/'))
+            return {
+                ok: false,
+                reason: 'missing',
+                message: 'Tâche introuvable dans Techō',
+            };
         if (!res.ok) {
             let msg = `HTTP ${res.status}`;
             try {
@@ -113,7 +120,10 @@ async function call(
             }
             return { ok: false, reason: 'error', message: msg };
         }
-        return { ok: true, value: await res.json() };
+        return {
+            ok: true,
+            value: res.status === 204 ? null : await res.json(),
+        };
     } catch (e) {
         return {
             ok: false,
