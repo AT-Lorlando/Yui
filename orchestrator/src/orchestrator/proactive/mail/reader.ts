@@ -1,5 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { isYmd } from '../../schedule/dayPlan';
+import { clipWords } from '../../text';
 import { MailOrder, ordersPrompt } from './orders';
 
 export interface ReaderMail {
@@ -19,7 +21,13 @@ export interface ReaderItem {
     orderId?: string;
     fulfilled?: boolean;
     facts: string[];
+    /** Geste attendu de Jérémy, à la 2e personne ; absent = rien n'est demandé. */
+    ask?: string;
+    /** Date limite écrite dans le mail, AAAA-MM-JJ. */
+    dueAt?: string;
 }
+
+export const ASK_MAX = 90;
 
 export const DEFAULT_READER_PROMPT = `Tu es la secrétaire de Jérémy et tu lis sa boîte mail. Pour chaque mail, tu décides d'une seule chose : faut-il le prévenir ?
 
@@ -57,7 +65,9 @@ export function buildReaderSystem(
     const section = list ? `\n\nOrdres en cours :\n${list}` : '';
     return `${general}${section}
 
-Réponds UNIQUEMENT en JSON, sans texte autour : [{"i":1,"notify":true,"urgency":"now","reason":"…","orderId":"o-3","fulfilled":true,"facts":["…"]}] — un objet par mail, dans l'ordre. "orderId", "fulfilled" et "facts" sont facultatifs.`;
+Demande : quand une personne ou une administration attend un geste précis de Jérémy (répondre, signer, envoyer, payer, choisir une date), renseigne "ask" : ce geste en une phrase à la 2e personne, ${ASK_MAX} caractères au plus, avec le nom de qui l'attend (« Renvoie le contrat signé à Michel »). Jamais pour une publicité, une notification automatique ou une simple information. "dueAt" : la date limite donnée par le mail, AAAA-MM-JJ (une date relative se compte depuis la date du mail) ; pas de date limite, pas de "dueAt". "ask" ne change rien à "notify".
+
+Réponds UNIQUEMENT en JSON, sans texte autour : [{"i":1,"notify":true,"urgency":"now","reason":"…","orderId":"o-3","fulfilled":true,"facts":["…"],"ask":"…","dueAt":"2026-01-31"}] — un objet par mail, dans l'ordre. "orderId", "fulfilled", "facts", "ask" et "dueAt" sont facultatifs.`;
 }
 
 export function buildReaderUser(mails: ReaderMail[]): string {
@@ -111,6 +121,14 @@ export function parseReaderReply(
             ) {
                 entry.orderId = item.orderId;
                 if (item.fulfilled === true) entry.fulfilled = true;
+            }
+            const ask =
+                typeof item?.ask === 'string'
+                    ? clipWords(item.ask, ASK_MAX)
+                    : '';
+            if (ask) {
+                entry.ask = ask;
+                if (isYmd(item.dueAt)) entry.dueAt = item.dueAt;
             }
             out[i] = entry;
         }

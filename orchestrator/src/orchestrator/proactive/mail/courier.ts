@@ -155,7 +155,15 @@ function emptyState(): CourierState {
 
 type Conclusion = Pick<
     MailDecision,
-    'stage' | 'box' | 'read' | 'notify' | 'urgency' | 'reason' | 'orderId'
+    | 'stage'
+    | 'box'
+    | 'read'
+    | 'notify'
+    | 'urgency'
+    | 'reason'
+    | 'orderId'
+    | 'ask'
+    | 'dueAt'
 >;
 
 interface ScanResult {
@@ -393,6 +401,8 @@ export class MailCourier {
                 urgency: item.urgency,
                 reason: item.reason || undefined,
                 orderId: item.orderId,
+                ask: item.ask,
+                dueAt: item.dueAt,
             };
             out.push(this.conclude(mail, c));
             const fulfilled =
@@ -442,6 +452,8 @@ export class MailCourier {
             'urgency',
             'reason',
             'orderId',
+            'ask',
+            'dueAt',
         ] as const) {
             if (c[k] !== undefined)
                 (d as unknown as Record<string, unknown>)[k] = c[k];

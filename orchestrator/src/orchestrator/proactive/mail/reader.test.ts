@@ -133,6 +133,35 @@ export function run(): void {
     assert.strictEqual(r[0]?.facts[0].length, 120);
     assert.deepStrictEqual(r[0]?.facts.slice(1), ['b', 'c', 'd', 'e']);
 
+    // Demande : une ligne, coupée au mot ; échéance = une vraie date.
+    const asked = (over: Record<string, unknown>) =>
+        parseReaderReply(JSON.stringify([{ i: 1, ...over }]), 1, ids)[0]!;
+    assert.ok(sys.includes('"ask"') && sys.includes('"dueAt"'));
+    let a = asked({
+        ask: ' Renvoie le contrat\nsigné à Michel ',
+        dueAt: '2026-12-31',
+    });
+    assert.strictEqual(a.ask, 'Renvoie le contrat signé à Michel');
+    assert.strictEqual(a.dueAt, '2026-12-31');
+    assert.strictEqual(a.notify, false, 'une demande ne prévient pas');
+    a = asked({ ask: `Renvoie ${'le contrat '.repeat(12)}` });
+    assert.ok(a.ask!.length <= 90 && /contrat…$|le…$/.test(a.ask!), a.ask);
+    a = asked({ ask: 'Réponds', dueAt: '2026-02-31' });
+    assert.strictEqual(a.ask, 'Réponds');
+    assert.ok(!('dueAt' in a));
+    for (const over of [
+        { dueAt: '2026-12-31' },
+        { ask: '  ', dueAt: '2026-12-31' },
+        { ask: 12 },
+        { ask: null },
+    ])
+        assert.deepStrictEqual(Object.keys(asked(over)).sort(), [
+            'facts',
+            'notify',
+            'reason',
+            'urgency',
+        ]);
+
     // illisible
     assert.deepStrictEqual(parseReaderReply('pas du json', 3, ids), [
         null,

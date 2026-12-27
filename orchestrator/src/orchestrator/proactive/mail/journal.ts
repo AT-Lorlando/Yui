@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { dataPath } from '@yui/shared';
 import Logger from '../../../logger';
+import { addDays, localYmd } from '../../schedule/dayPlan';
 
 /** Étages v2 (rule/signal/llm/fallback, anciennes entrées) et v3 (keep/spam/inbox/trash). */
 export type DecisionStage =
@@ -38,9 +39,17 @@ export interface MailDecision {
     notify?: boolean;
     /** v3 : ordre de lecture auquel le mail répond. */
     orderId?: string;
+    /** Geste attendu de Jérémy (2e personne) et sa date limite, AAAA-MM-JJ. */
+    ask?: string;
+    dueAt?: string;
 }
 
 export const MAIL_JOURNAL_MAX = 200;
+const ASK_LATE_DAYS = 7;
+
+/** Une demande datée vaut jusqu'à son échéance, puis une semaine en retard. */
+export const isAwaited = (d: MailDecision, today: string): boolean =>
+    !!d.ask && !!d.dueAt && today <= addDays(d.dueAt, ASK_LATE_DAYS);
 
 export class MailJournal {
     private file: string;
@@ -55,12 +64,13 @@ export class MailJournal {
         return dataPath('mail-journal.json');
     }
 
-    /** Ajoute en tête (plus récent d'abord) ; l'anneau écrête la queue au-delà de MAIL_JOURNAL_MAX. */
+    /** Ajoute en tête (plus récent d'abord) ; au-delà de MAIL_JOURNAL_MAX, l'anneau
+     *  ne garde que les demandes encore attendues. */
     add(d: MailDecision): void {
-        this.decisions.unshift(d);
-        if (this.decisions.length > MAIL_JOURNAL_MAX) {
-            this.decisions.length = MAIL_JOURNAL_MAX;
-        }
+        const today = localYmd(new Date());
+        this.decisions = [d, ...this.decisions].filter(
+            (x, i) => i < MAIL_JOURNAL_MAX || isAwaited(x, today),
+        );
         this.save();
     }
 

@@ -175,6 +175,18 @@ export function localYmd(d: Date): string {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** Une vraie date AAAA-MM-JJ (`2026-02-31` refusée). */
+export function isYmd(s: unknown): s is string {
+    if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    const d = new Date(`${s}T12:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/** Jours de `from` à `to` (négatif si `to` est avant). */
+export function daysBetween(from: string, to: string): number {
+    return dayIndex(to) - dayIndex(from);
+}
+
 /** Arithmétique de calendrier pure (à midi UTC : pas de piège DST). */
 export function addDays(date: string, n: number): string {
     const d = new Date(`${date}T12:00:00Z`);

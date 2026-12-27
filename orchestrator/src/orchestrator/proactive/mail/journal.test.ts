@@ -6,6 +6,8 @@ process.env.YUI_DATA_DIR = fs.mkdtempSync(
     path.join(os.tmpdir(), 'yui-journal-'),
 );
 const J = require('./journal') as typeof import('./journal');
+const { addDays, localYmd } =
+    require('../../schedule/dayPlan') as typeof import('../../schedule/dayPlan');
 
 const decision = (i: number): import('./journal').MailDecision => ({
     at: i,
@@ -39,6 +41,25 @@ async function run() {
     const reloaded = new J.MailJournal(file);
     assert.strictEqual(reloaded.size(), J.MAIL_JOURNAL_MAX);
     assert.strictEqual(reloaded.list(1)[0].mailId, 'm204');
+
+    // une demande datée sort de l'anneau après son échéance (+ 7 jours), pas avant
+    const day = (n: number) => addDays(localYmd(new Date()), n);
+    const asked = new J.MailJournal(path.join(path.dirname(file), 'ask.json'));
+    for (const [mailId, dueAt] of [
+        ['future', day(20)],
+        ['late', day(-7)],
+        ['over', day(-8)],
+        ['undated', undefined],
+    ] as const)
+        asked.add({ ...decision(0), mailId, ask: 'Paie', dueAt });
+    for (let i = 0; i < 205; i++) asked.add(decision(i));
+    assert.deepStrictEqual(
+        asked
+            .list(Infinity)
+            .slice(J.MAIL_JOURNAL_MAX)
+            .map((d) => d.mailId),
+        ['late', 'future'],
+    );
 
     // fichier corrompu → vide plutôt que planter
     const badFile = path.join(path.dirname(file), 'mail-journal-bad.json');

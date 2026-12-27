@@ -18,7 +18,7 @@ import type { UnifiedEvent } from '../../orchestrator/calendarSources/merge';
 import type { CalendarSource } from '../../orchestrator/calendarSources/model';
 import { getCalendarSourcesService } from '../../orchestrator/calendarSources/service';
 import { unifiedToAgendaEvent } from '../../orchestrator/calendarSources/view';
-import { addDays, localYmd } from '../../orchestrator/schedule/dayPlan';
+import { addDays, isYmd, localYmd } from '../../orchestrator/schedule/dayPlan';
 import type { ToolsHandler } from '../InputSource';
 import type { RequireAuth } from './helpers';
 import { toolsCallTool } from './schedule';
@@ -28,7 +28,7 @@ const writeStatus = (e: unknown) => (e instanceof RulesFileError ? 500 : 400);
 
 const WEEK_CAL_RE = /num[ée]ros de semaine/i;
 
-interface AgendaItem {
+export interface AgendaItem {
     id: string;
     title: string;
     date: string;
@@ -68,13 +68,6 @@ interface AgendaItem {
 }
 
 const MAX_WINDOW_DAYS = 62;
-const YMD = /^\d{4}-\d{2}-\d{2}$/;
-
-function isYmd(s: unknown): s is string {
-    if (typeof s !== 'string' || !YMD.test(s)) return false;
-    const d = new Date(`${s}T12:00:00Z`);
-    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
-}
 
 /** Nombre de jours de from à to inclus. */
 function spanDays(from: string, to: string): number {

@@ -254,6 +254,24 @@ async function run() {
         assert.strictEqual(t.courier.unknown().length, 0);
     }
 
+    // demande repérée → gardée au journal, sans notification ni fait retenu
+    {
+        const t = setup({
+            list: () => [
+                { id: 'q1', from: 'michel@exemple.fr', subject: 'Contrat' },
+            ],
+            replies: [
+                '[{"i":1,"notify":false,"reason":"Contrat à signer","ask":"Renvoie le contrat signé","dueAt":"2026-12-31"}]',
+            ],
+        });
+        await t.courier.scan();
+        const d = t.journal.list(1)[0];
+        assert.strictEqual(d.ask, 'Renvoie le contrat signé');
+        assert.strictEqual(d.dueAt, '2026-12-31');
+        assert.strictEqual(t.notified.length, 0);
+        assert.strictEqual(t.facts.length, 0);
+    }
+
     // file des inconnus plafonnée à 200 (le plus ancien lastAt sort), unknown() ≤ 100
     {
         let n = 0;
