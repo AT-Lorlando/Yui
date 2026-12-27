@@ -158,6 +158,8 @@ export class ProactiveEngine {
     private mailNotifyCount = 0;
     /** Mails plafonnés du jour ; seul le premier est écrit au journal. */
     private mailCappedCount = 0;
+    /** Effacé ou traité dans le point (posé par `main.ts`). */
+    private settled: (e: Event) => boolean = () => false;
     private judge: Judge;
     private said: SaidMemory;
     private postits: PostitRegistry;
@@ -644,6 +646,31 @@ export class ProactiveEngine {
         return this.held.remove([key]) > 0;
     }
 
+    /** Les moments sautent ce que Jérémy a réglé dans le point ; la file, elle,
+     *  le garde : il peut le reprendre. */
+    setSettled(f: (e: Event) => boolean): void {
+        this.settled = f;
+    }
+
+    /** Retenus (`source:key`) que le point vient de lui dire. */
+    markTold(keys: string[]): void {
+        const facts = keys
+            .map((k) => this.held.get(k))
+            .filter((e): e is Event => e !== undefined)
+            .map(heldToFact);
+        if (facts.length) this.said.markSaid(facts, 'brief', this.now());
+    }
+
+    /** La boîte mail n'est plus relevée : trois relèves manquées, une heure au
+     *  moins. Faux si le courrier est coupé. */
+    mailLate(): boolean {
+        if (!this.cfg.enabled || !isBrickEnabled(this.cfg, 'mail'))
+            return false;
+        const missed = 3 * (this.connectorPollMinutes('mail') ?? 0) * 60_000;
+        const since = this.now() - this.courier.getState().lastScanAt;
+        return since > Math.max(missed, 3_600_000);
+    }
+
     /**
      * Décision manuelle de Jérémy sur un retenu ou une entrée de journal :
      * texte déterministe (sans LLM), sortie, journal `manual` (réinjecté au
@@ -977,7 +1004,7 @@ export class ProactiveEngine {
         return {
             momentKind,
             momentFacts,
-            held: this.held.peek(this.now()),
+            held: this.held.peek(this.now()).filter((e) => !this.settled(e)),
             situation: this.situation,
             ...(scope ? { scope } : {}),
         };

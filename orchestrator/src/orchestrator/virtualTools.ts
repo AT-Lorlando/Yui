@@ -30,26 +30,11 @@ export type SceneRunner = (
     id: string,
 ) => Promise<{ success: boolean; error?: string }>;
 
-// Scopes reconnus par le moteur de point (proactive/brief) — une valeur
-// hors de cette liste n'est jamais transmise telle quelle : le tool retombe
-// silencieusement sur le défaut (depuis le dernier point) plutôt que d'échouer.
-const BRIEF_SCOPES = ['since-last', 'today', 'pending'] as const;
-type BriefScope = (typeof BRIEF_SCOPES)[number];
+// Le point (`PointService.text`), câblé par main.ts ; `null` au démarrage et
+// dans les tests.
+let secretaryBriefProvider: (() => Promise<string>) | null = null;
 
-function parseBriefScope(value: unknown): BriefScope | undefined {
-    return typeof value === 'string' &&
-        (BRIEF_SCOPES as readonly string[]).includes(value)
-        ? (value as BriefScope)
-        : undefined;
-}
-
-// Câblé par main.ts une fois le moteur proactif initialisé — reste `null`
-// tant que la proactivité n'est pas encore montée (démarrage, tests).
-let secretaryBriefProvider: ((scope?: string) => Promise<string>) | null = null;
-
-export function setSecretaryBriefProvider(
-    fn: (scope?: string) => Promise<string>,
-): void {
+export function setSecretaryBriefProvider(fn: () => Promise<string>): void {
     secretaryBriefProvider = fn;
 }
 
@@ -416,23 +401,12 @@ export function getVirtualTools(): OpenAI.Chat.ChatCompletionTool[] {
             function: {
                 name: 'secretary_brief',
                 description:
-                    'Fait le point avec la secrétaire : un résumé PARLÉ de ce qui est arrivé ' +
-                    '(mails importants, agenda, alertes). À appeler quand Jérémy demande « fais le point », ' +
-                    '« quoi de neuf ». PAS pour lister ses post-its ni ses tâches : « liste mes post-its », ' +
-                    "« qu'est-ce que j'ai à faire » → list_postits (liste exacte). " +
-                    'scope : today (agenda du jour), pending (ce qui attend une action), ' +
-                    'défaut = depuis le dernier point. Réponds avec ce texte tel quel.',
-                parameters: {
-                    type: 'object',
-                    properties: {
-                        scope: {
-                            type: 'string',
-                            enum: ['since-last', 'today', 'pending'],
-                            description:
-                                'today = agenda du jour, pending = ce qui attend une action. Omis = depuis le dernier point.',
-                        },
-                    },
-                },
+                    'Le point de Jérémy, le même que sur son widget : ce qu’il a à traiter, ce qui vient, ce qui est fait ' +
+                    '(tâches, agenda, mails, secrétaire). Pour « fais le point », « quoi de neuf », « où j’en suis ». ' +
+                    'Pour ses seules tâches → techo_list. ' +
+                    'Rapporte-le sans changer un fait, le plus pressé d’abord ; à voix haute, en quelques phrases : ' +
+                    'ce qui est fait et les propositions seulement s’il les demande.',
+                parameters: { type: 'object', properties: {} },
             },
         },
         {
@@ -772,14 +746,13 @@ export async function handleVirtualTool(
                     content: "La secrétaire n'est pas disponible.",
                 };
             }
-            const scope = parseBriefScope(args.scope);
             // Un point qui échoue ne doit jamais faire échouer tout le tour LLM
             // (Promise.all des tool calls dans runToolCalls) — on rend un contenu
             // d'erreur lisible, comme les autres cases.
             try {
                 return {
                     id: toolCall.id,
-                    content: await secretaryBriefProvider(scope),
+                    content: await secretaryBriefProvider(),
                 };
             } catch (err) {
                 const message =

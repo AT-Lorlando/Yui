@@ -195,7 +195,7 @@ export interface ProactiveHandler {
     ) => Promise<
         Record<import('../orchestrator/proactive/ingest').IngestOutcome, number>
     >;
-    /** Point à la demande : texte rendu (marqué dit, journalisé) — `POST /proactive/brief`. */
+    /** Le point en phrases (`PointService.text`) — `POST /proactive/brief`, sans portée. */
     brief?: (scope?: string) => Promise<unknown>;
     /** Ce qui sortirait maintenant, sans effet de bord — `GET /proactive/brief/preview`. */
     briefPreview?: (scope?: string) => unknown;

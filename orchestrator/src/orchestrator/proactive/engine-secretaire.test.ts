@@ -67,6 +67,45 @@ async function run(): Promise<void> {
     assert.strictEqual(engine.heldRemove('mail:k1'), true);
     assert.strictEqual(engine.heldList().length, 0);
 
+    // Le point est lu à part : ce qu'il a effacé, traité ou dit à voix haute
+    // reste en file (il peut être repris) mais ne ressort pas dans un moment.
+    for (const key of ['settled', 'told', 'new'])
+        held.add(
+            {
+                source: 'koya',
+                key,
+                kind: 'info',
+                importance: 'utile',
+                subject: key,
+                facts: [],
+                at: NOW,
+            },
+            NOW,
+        );
+    const next = () => engine.briefPreview().map((f) => f.subject);
+    assert.strictEqual(next().length, 3);
+    engine.setSettled((e) => e.key === 'settled');
+    engine.markTold(['koya:told', 'koya:gone']);
+    assert.deepStrictEqual(next(), ['koya:new']);
+    assert.strictEqual(engine.heldList().length, 3);
+    engine.saidForgetAll();
+    ['settled', 'told', 'new'].forEach((k) => engine.heldRemove(`koya:${k}`));
+
+    // Courrier qui ne relève plus la boîte ; coupé, il n'a rien à relever.
+    const scanned = (min: number) => {
+        engine.courier.getState().lastScanAt = NOW - min * 60_000;
+        return engine.mailLate();
+    };
+    assert.deepStrictEqual([scanned(50), scanned(70)], [false, true]);
+    cfg.bricks = { mail: { settings: { pollMinutes: 60 } } };
+    assert.deepStrictEqual([scanned(170), scanned(190)], [false, true]);
+    cfg.bricks = { mail: { enabled: false } };
+    assert.strictEqual(scanned(190), false);
+    delete cfg.bricks;
+    cfg.enabled = false;
+    assert.strictEqual(scanned(190), false);
+    cfg.enabled = true;
+
     said.markSaid(
         [{ subject: 'a:1', fingerprint: 'f', nature: 'info' }],
         'speak',

@@ -245,6 +245,23 @@ const titles = (svc: any) =>
     assert.ok(titles(svc2).includes('Revue sprint v2'));
     assert.strictEqual(changes, 1);
 
+    // Une lecture ratée n'est pas une panne ; une heure sans lecture, si.
+    const HOUR = 3_600_000;
+    assert.deepStrictEqual(svc2.lateSources(HOUR), []);
+    now = new Date(2026, 11, 1, 10, 1);
+    await svc2.refresh('perso');
+    await svc2.refresh('pro');
+    assert.deepStrictEqual(svc2.lateSources(HOUR), ['pro']);
+    const role = (r: string) =>
+        svc2.mutate((cfg: any) => {
+            cfg.sources.find((s: any) => s.id === 'pro').role = r;
+        });
+    role('ignore');
+    assert.deepStrictEqual(svc2.lateSources(HOUR), []);
+    role('pro');
+    await svc2.idle();
+    now = new Date(2026, 11, 1, 9, 0);
+
     // ── 5. Plus de 7 jours sans lecture réussie : stale ────────────────────────
     now = new Date(2026, 11, 9, 9, 30);
     await svc2.refresh('pro');

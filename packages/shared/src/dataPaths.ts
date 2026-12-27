@@ -79,6 +79,7 @@ const REGISTRY: Record<string, DataCategory> = {
     'calendar-sources-cache.json': 'state',
     'calendar-unified-sync.json': 'state',
     'instance-id.json': 'state',
+    'point.json': 'state',
     'atv-cert.pem': 'state',
     'atv-key.pem': 'state',
 };

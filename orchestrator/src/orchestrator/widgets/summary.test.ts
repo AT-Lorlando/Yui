@@ -9,6 +9,7 @@ import {
     weatherIcon,
     type SummaryParts,
 } from './summary';
+import { renderPoint, type PointRow } from '../point/view';
 
 // 1er décembre 2026, 10:00 heure locale.
 const now = new Date(2026, 11, 1, 10, 0);
@@ -547,6 +548,7 @@ assert.strictEqual(
         'month',
         'parcels',
         'player',
+        'point',
         'presence',
         'tasks',
         'timers',
@@ -570,10 +572,12 @@ assert.strictEqual(
             mail: { triage: null, held: 0 },
             todos: { postits: [], doing: { total: 0, tasks: [] } },
             tasks: [],
+            point: renderPoint(null, [], now),
         },
         now,
     );
     assert.deepStrictEqual(s.tasks, { items: [], more: 0 });
+    assert.strictEqual(s.point, null, 'effacé : le widget se vide');
     assert.strictEqual(s.wakeup, null);
     assert.strictEqual(s.door, null);
     assert.strictEqual(s.days, null);
@@ -849,6 +853,111 @@ assert.strictEqual(
     assert.strictEqual(
         cut,
         'Renvoyer le contrat signé et ses annexes Renvoyer le contrat signé et ses…',
+    );
+}
+
+// ── Point : les premières lignes, le reste compté ──────────────────────────
+{
+    const row = (id: string, over: Partial<PointRow> = {}): PointRow => ({
+        id,
+        kind: 'task',
+        title: `Ligne ${id}`,
+        info: 'détail jamais envoyé',
+        date: null,
+        time: null,
+        endTime: null,
+        when: null,
+        late: false,
+        urgent: false,
+        context: null,
+        url: null,
+        ...over,
+    });
+    const rows = (prefix: string, n: number) =>
+        Array.from({ length: n }, (_, i) => row(`${prefix}${i}`));
+    const { point } = buildWidgetSummary(
+        {
+            ...empty,
+            point: {
+                ...renderPoint(null, [], now),
+                at: now.getTime(),
+                headline: '1 en retard',
+                todo: [
+                    row('late', {
+                        date: '2026-11-30',
+                        time: '09:00',
+                        late: true,
+                        when: "en retard d'un jour",
+                    }),
+                    ...rows('t', 4),
+                    row('t4', {
+                        title: 'Renvoyer le contrat signé et ses annexes '.repeat(
+                            3,
+                        ),
+                    }),
+                ],
+                upcoming: rows('u', 4),
+                done: rows('d', 3),
+                more: { todo: 2, upcoming: 1, done: 9 },
+                suggestions: [
+                    {
+                        id: 's',
+                        kind: 'create',
+                        title: 'Préparer',
+                        date: '2026-12-02',
+                        when: 'demain',
+                        about: 'Comité',
+                        aboutWhen: 'demain',
+                    },
+                ],
+                failed: ['mails'],
+            },
+        },
+        now,
+    );
+    assert.deepStrictEqual(point!.items[0], {
+        id: 'late',
+        kind: 'task',
+        title: 'Ligne late',
+        date: '2026-11-30',
+        time: '09:00',
+        urgent: false,
+    });
+    assert.deepStrictEqual(
+        point!.items.map((i) => i.id),
+        ['late', 't0', 't1', 't2', 't3', 't4', 'u0', 'u1'],
+    );
+    assert.strictEqual(
+        point!.items[5].title,
+        'Renvoyer le contrat signé et ses annexes Renvoyer le contrat signé et ses…',
+    );
+    // Beaucoup de tâches ne cachent pas les deux prochains rendez-vous.
+    const busy = buildWidgetSummary(
+        {
+            ...empty,
+            point: {
+                ...renderPoint(null, [], now),
+                at: now.getTime(),
+                todo: rows('t', 10),
+                upcoming: rows('u', 3),
+            },
+        },
+        now,
+    ).point!;
+    assert.deepStrictEqual(
+        [busy.items.map((i) => i.id), busy.more],
+        [['t0', 't1', 't2', 't3', 't4', 't5', 'u0', 'u1'], 5],
+    );
+    assert.deepStrictEqual(
+        { ...point, items: undefined },
+        {
+            at: now.toISOString(),
+            headline: '1 en retard',
+            items: undefined,
+            more: 5,
+            suggestions: 1,
+            failed: ['mails'],
+        },
     );
 }
 

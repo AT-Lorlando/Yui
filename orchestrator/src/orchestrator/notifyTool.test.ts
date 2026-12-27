@@ -28,10 +28,11 @@ async function run(): Promise<void> {
 
     // secretary_brief : exposé au LLM, et sans provider câblé (moteur pas
     // encore initialisé au démarrage) répond un message plutôt que de planter.
-    assert.ok(
-        tools.some((x) => x.function.name === 'secretary_brief'),
-        'secretary_brief doit être exposé au LLM',
-    );
+    const brief = tools.find((x) => x.function.name === 'secretary_brief');
+    assert.ok(brief, 'secretary_brief doit être exposé au LLM');
+    // Un seul point : rien à choisir, et les tâches sont dans Techō.
+    assert.deepStrictEqual((brief!.function.parameters as any).properties, {});
+    assert.ok(!/post-?it/i.test(brief!.function.description!));
     const result = await handleVirtualTool({
         id: 'call-1',
         type: 'function',

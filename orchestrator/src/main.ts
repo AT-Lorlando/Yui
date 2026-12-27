@@ -33,7 +33,16 @@ import { toolsCallTool } from './input/routes/schedule';
 import { buildAgenda } from './input/routes/calendar';
 import { getDayPlans } from './orchestrator/schedule/service';
 import { listParcels } from './orchestrator/deliveries/tracker';
-import { fetchCards } from './orchestrator/techo/cards';
+import {
+    createCard,
+    deleteCard,
+    fetchCard,
+    fetchCards,
+    updateCard,
+} from './orchestrator/techo/cards';
+import { completeCard } from './orchestrator/techo/client';
+import { readNow } from './orchestrator/now/store';
+import { PointService, setPointService } from './orchestrator/point/service';
 import {
     createWidgetSummaryProvider,
     readTimersFile,
@@ -41,6 +50,7 @@ import {
 } from './orchestrator/widgets/provider';
 import {
     CalendarSourcesService,
+    getCalendarSourcesService,
     setCalendarSourcesService,
 } from './orchestrator/calendarSources/service';
 import { setCalendarSources } from './orchestrator/calendarSources/registry';
@@ -92,6 +102,9 @@ process.on('uncaughtException', (err) => {
     // laisse le temps au transport console de vider avant de quitter
     setTimeout(() => process.exit(1), 100);
 });
+
+/** Une source d'agenda sans lecture réussie depuis une heure ne répond plus. */
+const AGENDA_LATE_MS = 60 * 60_000;
 
 // Parole hors conversation (automations, proactivité) : voir notify.ts.
 const speakViaPipeline = (text: string): Promise<void> =>
@@ -210,13 +223,43 @@ async function main() {
         runScene: makeSceneRunner,
     });
 
-    // Le tool secretary_brief (LLM) sert le même texte que le point à la
-    // demande de l'app — un seul moteur, deux consommateurs.
-    setSecretaryBriefProvider((scope) =>
-        proactive
-            .brief(scope as 'since-last' | 'today' | 'pending' | undefined)
-            .then((r) => r.text),
-    );
+    // Le point : un seul pour la voix, le widget et la page.
+    const point = new PointService({
+        cards: () => fetchCards('all'),
+        agenda: async (from, days) => {
+            const a = await buildAgenda(
+                toolsCallTool(toolsHandler),
+                from,
+                days,
+            );
+            const late =
+                getCalendarSourcesService()?.lateSources(AGENDA_LATE_MS);
+            return {
+                events: a.days.flatMap((d) => d.events),
+                complete: a.calendarOk,
+                late: !!late?.length,
+            };
+        },
+        mails: () => ({
+            decisions: proactive.mailJournal.list(Infinity),
+            late: proactive.mailLate(),
+        }),
+        held: () => proactive.heldList(),
+        told: (keys) => proactive.markTold(keys),
+        contexts: readNow,
+        complete: (system, user) =>
+            orchestrator.complete(system, user, 'proactive'),
+        techo: {
+            get: fetchCard,
+            create: createCard,
+            update: updateCard,
+            complete: completeCard,
+            remove: deleteCard,
+        },
+    });
+    setPointService(point);
+    proactive.setSettled((e) => point.isSettled(e));
+    setSecretaryBriefProvider(() => point.text());
     // watch_for (LLM) : une attente posée à la voix.
     setWatchProvider((input) => proactive.watchFor(input));
 
@@ -353,10 +396,7 @@ async function main() {
                 mailScan: () => proactive.courier.scan(),
                 mailMigration: () => readMigrationReport(),
                 ingest: (events) => proactive.ingestAll(events),
-                brief: (scope?: string) =>
-                    proactive.brief(
-                        scope as 'since-last' | 'today' | 'pending' | undefined,
-                    ),
+                brief: async () => ({ text: await point.text() }),
                 briefPreview: (scope?: string) =>
                     proactive.briefPreview(
                         scope as 'since-last' | 'today' | 'pending' | undefined,
@@ -376,6 +416,7 @@ async function main() {
     });
     wakeups.start();
     setWakeupRunner(wakeups);
+    point.start((date) => wakeups.todayWake(date));
 
     // Arrosage : programmes de la page Arrosage, l'un après l'autre
     const irrigation = new IrrigationRunner({
@@ -460,6 +501,7 @@ async function main() {
                 if (!r.ok) throw new Error(r.message);
                 return r.value;
             },
+            point: () => point.view(),
         }),
     );
 
@@ -469,6 +511,7 @@ async function main() {
         presence.stop();
         presenceRules.stop();
         wakeups.stop();
+        point.stop();
         calendarRules.stop();
         calendarSources.stop();
         unifiedWriter.stop();

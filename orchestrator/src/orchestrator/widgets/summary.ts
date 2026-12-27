@@ -14,6 +14,7 @@ import {
     localYmd,
     type DayPlan,
 } from '../schedule/dayPlan';
+import type { PointView } from '../point/view';
 import { isTask, isUrgent, sortTasks, type TechoCard } from '../techo/cards';
 import { clipWords } from '../text';
 
@@ -60,6 +61,8 @@ export interface SummaryParts {
     todos?: { postits: unknown; doing: unknown } | null;
     /** Cartes ouvertes de Techō ; null = Techō injoignable. */
     tasks?: TechoCard[] | null;
+    /** Le point de la secrétaire, tel que la page le montre. */
+    point?: PointView | null;
 }
 
 export type WeatherIcon =
@@ -119,7 +122,8 @@ export type SummarySection =
     | 'agenda'
     | 'month'
     | 'todos'
-    | 'tasks';
+    | 'tasks'
+    | 'point';
 
 export interface WidgetSummary {
     generatedAt: string;
@@ -198,6 +202,26 @@ export interface WidgetSummary {
         }>;
         more: number;
     } | null;
+    /** Point de la secrétaire ; null = pas de point en cours. */
+    point?: {
+        at: string;
+        headline: string;
+        /** « À traiter » puis « À venir ». */
+        items: Array<{
+            id: string;
+            kind: string;
+            title: string;
+            /** Brutes : « demain » ou « en retard » se dit au moment d'afficher,
+             *  le résumé peut dater d'hier. */
+            date: string | null;
+            time: string | null;
+            urgent: boolean;
+        }>;
+        more: number;
+        suggestions: number;
+        /** Sources illisibles, en clair. */
+        failed: string[];
+    } | null;
     /** Post-its et tâches en cours de Yoji (widget À faire des anciens APK). */
     todos?: {
         postits: Array<{ id: string; title: string; ageDays: number }>;
@@ -241,6 +265,7 @@ export const MAX_FORECAST = 6;
 export const MAX_POSTITS = 12;
 export const MAX_DOING = 6;
 export const MAX_TASKS = 12;
+export const MAX_POINT_ITEMS = 8;
 /** Places gardées pour « À venir » : dix tâches ne cachent pas un rendez-vous. */
 const POINT_UPCOMING = 2;
 const COLOR = /^#[0-9a-f]{6}$/i;
@@ -631,6 +656,36 @@ function buildTasks(
     };
 }
 
+function buildPoint(v: SummaryParts['point']): WidgetSummary['point'] {
+    if (!v) throw new Error('point');
+    if (v.at === null) return null;
+    const kept = MAX_POINT_ITEMS - Math.min(POINT_UPCOMING, v.upcoming.length);
+    const rows = [...v.todo.slice(0, kept), ...v.upcoming].slice(
+        0,
+        MAX_POINT_ITEMS,
+    );
+    return {
+        at: new Date(v.at).toISOString(),
+        headline: v.headline ?? '',
+        items: rows.map((r) => ({
+            id: r.id,
+            kind: r.kind,
+            title: clipWords(r.title, MAX_TITLE),
+            date: r.date,
+            time: r.time,
+            urgent: r.urgent,
+        })),
+        more:
+            v.todo.length +
+            v.upcoming.length -
+            rows.length +
+            v.more.todo +
+            v.more.upcoming,
+        suggestions: v.suggestions.length,
+        failed: v.failed,
+    };
+}
+
 const SOURCE_LABELS: Record<string, string> = {
     spotify: 'Spotify',
     airplay: 'AirPlay',
@@ -870,6 +925,7 @@ export function buildWidgetSummary(
         month: section('month', () => buildMonthSection(parts.agenda, now)),
         todos: section('todos', () => buildTodos(parts.todos ?? null)),
         tasks: section('tasks', () => buildTasks(parts.tasks, localYmd(now))),
+        point: section('point', () => buildPoint(parts.point), true),
     };
     return summary;
 }

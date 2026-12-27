@@ -8,6 +8,7 @@ import * as fs from 'fs';
 import { dataPath } from '@yui/shared';
 import type { DayPlan } from '../schedule/dayPlan';
 import { localYmd } from '../schedule/dayPlan';
+import type { PointView } from '../point/view';
 import type { TechoCard } from '../techo/cards';
 import {
     buildWidgetSummary,
@@ -41,6 +42,7 @@ export interface WidgetSummaryDeps {
     heldCount?: () => number;
     /** Cartes ouvertes de Techō ; lève si Techō est injoignable. */
     tasks?: () => Promise<TechoCard[]>;
+    point?: () => Promise<PointView>;
     now?: () => Date;
 }
 
@@ -139,6 +141,7 @@ export function createWidgetSummaryProvider(
             postits,
             doing,
             tasks,
+            point,
         ] = await Promise.all([
             tool('list_doors'),
             tool('list_lights'),
@@ -163,6 +166,9 @@ export function createWidgetSummaryProvider(
             tool('list_tasks', { state: 'in_progress', limit: 20 }),
             deps.tasks
                 ? withDeadline(deps.tasks, deadline)
+                : Promise.resolve(null),
+            deps.point
+                ? withDeadline(deps.point, deadline)
                 : Promise.resolve(null),
         ]);
 
@@ -200,6 +206,7 @@ export function createWidgetSummaryProvider(
                         ? null
                         : { postits, doing },
                 tasks,
+                point,
             },
             now,
         );

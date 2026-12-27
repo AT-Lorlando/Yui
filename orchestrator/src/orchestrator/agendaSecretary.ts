@@ -182,7 +182,8 @@ export function categorizeEvent(
 
 export type EventMode = 'visio' | 'onsite' | 'unknown';
 
-const VISIO_PLACE_RE = /teams|zoom|\bmeet\b|visio|webex|whereby/;
+/** Lieu qui n'en est pas un (texte passé par `fold`). */
+export const VISIO_PLACE_RE = /teams|zoom|\bmeet\b|visio|webex|whereby/;
 const VISIO_TITLE_RE = /visio|teams/;
 const ONSITE_TITLE_RE = /sur site|presentiel/;
 
@@ -285,7 +286,7 @@ function strOrNull(v: unknown): string | null {
 }
 
 /** Extrait le 1er objet JSON d'un texte LLM (tolère fences / préambule). */
-function extractJson(text: string): unknown {
+export function extractJson(text: string): unknown {
     const start = text.indexOf('{');
     const end = text.lastIndexOf('}');
     if (start === -1 || end === -1 || end < start) return null;

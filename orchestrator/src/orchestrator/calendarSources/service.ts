@@ -765,6 +765,17 @@ export class CalendarSourcesService implements UnifiedAgendaProvider {
             .map((s) => s.id);
     }
 
+    /** Sources suivies (hors « ignorées ») sans lecture réussie depuis `ms`. */
+    lateSources(ms: number): string[] {
+        const limit = this.now().getTime() - ms;
+        return this.readable()
+            .filter((s) => {
+                const ok = Date.parse(this.snaps[s.id]?.lastOkAt ?? '');
+                return s.role !== 'ignore' && !(ok >= limit);
+            })
+            .map((s) => s.id);
+    }
+
     onChange(cb: () => void): void {
         this.listeners.push(cb);
     }

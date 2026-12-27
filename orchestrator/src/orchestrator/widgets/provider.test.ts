@@ -4,6 +4,7 @@ import {
     createWidgetSummaryProvider,
     withDeadline,
 } from './provider';
+import { renderPoint } from '../point/view';
 
 async function run(): Promise<void> {
     // withDeadline : valeur, erreur → null, retard → null
@@ -91,6 +92,7 @@ async function run(): Promise<void> {
                 if (techoFails) throw new Error('Techō injoignable');
                 return [];
             },
+            point: async () => renderPoint(null, [], clock),
         },
         { deadlineMs: 50 },
     );
@@ -120,6 +122,8 @@ async function run(): Promise<void> {
     ]);
     assert.deepStrictEqual(s1.tasks, { items: [], more: 0 });
     assert.ok(!s1.failed.includes('tasks'));
+    assert.strictEqual(s1.point, null);
+    assert.ok(!s1.failed.includes('point'));
     assert.strictEqual(s1.agenda, null, 'agenda KO → section en échec');
     assert.ok(s1.failed.includes('agenda'));
     assert.ok(
