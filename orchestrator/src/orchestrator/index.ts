@@ -585,11 +585,7 @@ export class Orchestrator {
 
         if (!finalResponse) finalResponse = 'Tâche effectuée.';
 
-        const preview =
-            finalResponse.length > 300
-                ? finalResponse.slice(0, 300) + '…'
-                : finalResponse;
-        Logger.info(`[Response] ${preview}`);
+        Logger.info(`[Response] ${finalResponse.length} chars`);
 
         this.pushExchange(state, order, finalResponse);
         if (env.SAVE_STORIES) story.flush();
@@ -805,22 +801,14 @@ export class Orchestrator {
                 break;
             }
         }
-        Logger.info(
-            `[timing] "${order.slice(0, 40)}" → ${timing.join(' ')} total=${
-                Date.now() - t0
-            }ms`,
-        );
+        Logger.info(`[timing] ${timing.join(' ')} total=${Date.now() - t0}ms`);
 
         if (!finalResponse) {
             finalResponse = 'Tâche effectuée.';
             yield finalResponse;
         }
 
-        const preview =
-            finalResponse.length > 300
-                ? finalResponse.slice(0, 300) + '…'
-                : finalResponse;
-        Logger.info(`[Response] ${preview}`);
+        Logger.info(`[Response] ${finalResponse.length} chars`);
 
         this.pushExchange(state, order, finalResponse);
 

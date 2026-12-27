@@ -15,6 +15,7 @@ import {
     type OutputChannel,
 } from './automations';
 import { listScenes } from './scenes';
+import { handleNowTool, nowTools } from './now/tools';
 import { addDays, localYmd } from './schedule/dayPlan';
 import { completeCard, fetchDueCards, formatDueForLlm } from './techo/client';
 import { readAllDeviceStates } from './deviceConditions';
@@ -521,8 +522,12 @@ export function getVirtualTools(): OpenAI.Chat.ChatCompletionTool[] {
                 },
             },
         },
+        ...nowTools(),
     ];
 }
+
+/** Outils dont les arguments sont personnels : le journal n'en garde que le nom. */
+const PRIVATE_TOOL = /^now_/;
 
 /**
  * Handles virtual (in-process) tool calls.
@@ -540,7 +545,14 @@ export async function handleVirtualTool(
     const name = toolCall.function.name;
     const args = JSON.parse(toolCall.function.arguments || '{}');
 
-    Logger.debug(`Virtual tool: ${name}(${JSON.stringify(args)})`);
+    Logger.debug(
+        `Virtual tool: ${name}(${
+            PRIVATE_TOOL.test(name) ? '…' : JSON.stringify(args)
+        })`,
+    );
+
+    const own = handleNowTool(name, args);
+    if (own !== null) return { id: toolCall.id, content: own };
 
     switch (name) {
         // Snapshot des états device pour l'app (éditeur de conditions).

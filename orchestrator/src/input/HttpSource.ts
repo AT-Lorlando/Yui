@@ -31,6 +31,7 @@ import { calendarRoutes } from './routes/calendar';
 import { calendarSourcesRoutes } from './routes/calendarSources';
 import { scheduleRoutes } from './routes/schedule';
 import { techoRoutes } from './routes/techo';
+import { nowRoutes } from './routes/now';
 import { llmRoutes } from './routes/llm';
 import { wakeupRoutes } from './routes/wakeups';
 import { widgetRoutes } from './routes/widgets';
@@ -446,6 +447,7 @@ export class HttpSource implements InputSource {
         app.use('/', calendarSourcesRoutes(requireAuth, toolsHandler));
         app.use('/', wakeupRoutes(requireAuth));
         app.use('/', techoRoutes(requireAuth));
+        app.use('/', nowRoutes(requireAuth));
         app.use('/', widgetRoutes(requireAuth));
         app.use('/', musicRoutes(requireAuth));
         app.use('/', notifyRoutes(requireAuth));

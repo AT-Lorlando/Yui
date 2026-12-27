@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import Logger from '../logger';
+import { nowPromptSection } from './now/model';
+import { readNow } from './now/store';
 import { loadManifest, resolveCoreFiles, resolveDomainFile } from './prompts';
 import { dataPath } from '@yui/shared';
 
@@ -137,6 +139,9 @@ export function buildSystemPrompt(ctx: SystemPromptContext): string {
     if (domainDocs) sections.push(domainDocs);
 
     sections.push(`## Contexte actuel\n\nNous sommes le ${datetime}.`);
+
+    const now = nowPromptSection(readNow());
+    if (now) sections.push(now);
 
     if (ctx.alwaysMemory || ctx.onDemandNamespaces) {
         let mem = '## Mémoire';

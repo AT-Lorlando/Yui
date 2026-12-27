@@ -30,6 +30,7 @@ const REGISTRY: Record<string, DataCategory> = {
     'wakeups.json': 'config',
     'calendar-rules.json': 'config',
     'calendar-sources.json': 'config',
+    'now.json': 'config',
     'irrigation.json': 'config',
     'hue-remotes.json': 'config',
     'proactive.json': 'config',
