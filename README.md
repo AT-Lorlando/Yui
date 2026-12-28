@@ -188,11 +188,11 @@ pm2 logs             # logs en temps réel
 ## Notifier le téléphone depuis un autre projet
 
 `POST /notify` (Bearer `BEARER_TOKEN`) pousse une notification — et la lit à voix haute si
-`speak: true` — sans passer par le LLM. Détails et exemples : [`docs/notify-api.md`](docs/notify-api.md).
+`speak: true` — sans passer par le LLM. Détails et exemples : note Yoji « Yui — POST notify » (`projects/yui/notes`).
 
-`POST /events` (même Bearer) pousse des événements dans le bus de proactivité — filtrés, puis arbitrés par le juge : [`docs/events-api.md`](docs/events-api.md). Un événement avec `todo` crée en plus un post-it Yoji.
+`POST /events` (même Bearer) pousse des événements dans le bus de proactivité — filtrés, puis arbitrés par le juge : note Yoji « Yui — POST events » (`projects/yui/notes`). Un événement avec `todo` crée en plus un post-it Yoji.
 
-Le courrier Gmail est rangé par expéditeur (trois listes : à garder dans une boîte `Boîtes/<Nom>`, osef mis à la corbeille après 15 jours, inconnu laissé en boîte de réception) et lu par un lecteur IA qui ne fait que décider s'il faut prévenir, guidé par des ordres de lecture (« préviens-moi quand Michel répond ») — voir [`docs/mail-courier.md`](docs/mail-courier.md) pour les listes, le lecteur, les ordres, la migration et les routes API.
+Le courrier Gmail est rangé par expéditeur (trois listes : à garder dans une boîte `Boîtes/<Nom>`, osef mis à la corbeille après 15 jours, inconnu laissé en boîte de réception) et lu par un lecteur IA qui ne fait que décider s'il faut prévenir, guidé par des ordres de lecture (« préviens-moi quand Michel répond ») — voir la note Yoji « Courrier v3 — listes d'expéditeurs, lecteur IA, ordres » (`projects/yui/notes`) pour les listes, le lecteur, les ordres, la migration et les routes API.
 
 La secrétaire (proactivité) ne parle plus que par moments de vie (réveil, départ, retour, coucher) ou à la demande (« fais le point »), avec une mémoire dite durable pour ne jamais se répéter et des post-its Yoji pour les intentions « à faire ».
 

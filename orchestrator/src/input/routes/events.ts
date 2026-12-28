@@ -1,6 +1,6 @@
 // `POST /events` — les autres dépôts poussent des événements dans le bus ;
 // contrairement à /notify, ils ne décident pas si Jérémy sera dérangé :
-// péremption, dédup, cooldown et juge s'appliquent. Docs : docs/events-api.md.
+// péremption, dédup, cooldown et juge s'appliquent. Docs : note Yoji « Yui — POST events ».
 //
 // ⚠️ Monté sur '/' : auth PAR ROUTE, jamais en `router.use` (cf. effects.ts).
 import express from 'express';
